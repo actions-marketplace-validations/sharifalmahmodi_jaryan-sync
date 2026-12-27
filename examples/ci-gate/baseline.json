@@ -1,0 +1,584 @@
+{
+ "budget_bytes": 6000,
+ "config": {
+  "floor_share": 0.5
+ },
+ "ops": [
+  {
+   "op_id": "hosp-0",
+   "site_id": "hospital-aden",
+   "cost": 150,
+   "priority": 6,
+   "age_seconds": 3600,
+   "reedit_prob": 0.1
+  },
+  {
+   "op_id": "hosp-1",
+   "site_id": "hospital-aden",
+   "cost": 150,
+   "priority": 6,
+   "age_seconds": 3600,
+   "reedit_prob": 0.1
+  },
+  {
+   "op_id": "hosp-2",
+   "site_id": "hospital-aden",
+   "cost": 150,
+   "priority": 6,
+   "age_seconds": 3600,
+   "reedit_prob": 0.1
+  },
+  {
+   "op_id": "hosp-3",
+   "site_id": "hospital-aden",
+   "cost": 150,
+   "priority": 6,
+   "age_seconds": 3600,
+   "reedit_prob": 0.1
+  },
+  {
+   "op_id": "hosp-4",
+   "site_id": "hospital-aden",
+   "cost": 150,
+   "priority": 6,
+   "age_seconds": 3600,
+   "reedit_prob": 0.1
+  },
+  {
+   "op_id": "hosp-5",
+   "site_id": "hospital-aden",
+   "cost": 150,
+   "priority": 6,
+   "age_seconds": 3600,
+   "reedit_prob": 0.1
+  },
+  {
+   "op_id": "hosp-6",
+   "site_id": "hospital-aden",
+   "cost": 150,
+   "priority": 6,
+   "age_seconds": 3600,
+   "reedit_prob": 0.1
+  },
+  {
+   "op_id": "hosp-7",
+   "site_id": "hospital-aden",
+   "cost": 150,
+   "priority": 6,
+   "age_seconds": 3600,
+   "reedit_prob": 0.1
+  },
+  {
+   "op_id": "hosp-8",
+   "site_id": "hospital-aden",
+   "cost": 150,
+   "priority": 6,
+   "age_seconds": 3600,
+   "reedit_prob": 0.1
+  },
+  {
+   "op_id": "hosp-9",
+   "site_id": "hospital-aden",
+   "cost": 150,
+   "priority": 6,
+   "age_seconds": 3600,
+   "reedit_prob": 0.1
+  },
+  {
+   "op_id": "hosp-10",
+   "site_id": "hospital-aden",
+   "cost": 150,
+   "priority": 6,
+   "age_seconds": 3600,
+   "reedit_prob": 0.1
+  },
+  {
+   "op_id": "hosp-11",
+   "site_id": "hospital-aden",
+   "cost": 150,
+   "priority": 6,
+   "age_seconds": 3600,
+   "reedit_prob": 0.1
+  },
+  {
+   "op_id": "hosp-12",
+   "site_id": "hospital-aden",
+   "cost": 150,
+   "priority": 6,
+   "age_seconds": 3600,
+   "reedit_prob": 0.1
+  },
+  {
+   "op_id": "hosp-13",
+   "site_id": "hospital-aden",
+   "cost": 150,
+   "priority": 6,
+   "age_seconds": 3600,
+   "reedit_prob": 0.1
+  },
+  {
+   "op_id": "hosp-14",
+   "site_id": "hospital-aden",
+   "cost": 150,
+   "priority": 6,
+   "age_seconds": 3600,
+   "reedit_prob": 0.1
+  },
+  {
+   "op_id": "hosp-15",
+   "site_id": "hospital-aden",
+   "cost": 150,
+   "priority": 6,
+   "age_seconds": 3600,
+   "reedit_prob": 0.1
+  },
+  {
+   "op_id": "hosp-16",
+   "site_id": "hospital-aden",
+   "cost": 150,
+   "priority": 6,
+   "age_seconds": 3600,
+   "reedit_prob": 0.1
+  },
+  {
+   "op_id": "hosp-17",
+   "site_id": "hospital-aden",
+   "cost": 150,
+   "priority": 6,
+   "age_seconds": 3600,
+   "reedit_prob": 0.1
+  },
+  {
+   "op_id": "hosp-18",
+   "site_id": "hospital-aden",
+   "cost": 150,
+   "priority": 6,
+   "age_seconds": 3600,
+   "reedit_prob": 0.1
+  },
+  {
+   "op_id": "hosp-19",
+   "site_id": "hospital-aden",
+   "cost": 150,
+   "priority": 6,
+   "age_seconds": 3600,
+   "reedit_prob": 0.1
+  },
+  {
+   "op_id": "hosp-20",
+   "site_id": "hospital-aden",
+   "cost": 150,
+   "priority": 6,
+   "age_seconds": 3600,
+   "reedit_prob": 0.1
+  },
+  {
+   "op_id": "hosp-21",
+   "site_id": "hospital-aden",
+   "cost": 150,
+   "priority": 6,
+   "age_seconds": 3600,
+   "reedit_prob": 0.1
+  },
+  {
+   "op_id": "hosp-22",
+   "site_id": "hospital-aden",
+   "cost": 150,
+   "priority": 6,
+   "age_seconds": 3600,
+   "reedit_prob": 0.1
+  },
+  {
+   "op_id": "hosp-23",
+   "site_id": "hospital-aden",
+   "cost": 150,
+   "priority": 6,
+   "age_seconds": 3600,
+   "reedit_prob": 0.1
+  },
+  {
+   "op_id": "hosp-24",
+   "site_id": "hospital-aden",
+   "cost": 150,
+   "priority": 6,
+   "age_seconds": 3600,
+   "reedit_prob": 0.1
+  },
+  {
+   "op_id": "hosp-25",
+   "site_id": "hospital-aden",
+   "cost": 150,
+   "priority": 6,
+   "age_seconds": 3600,
+   "reedit_prob": 0.1
+  },
+  {
+   "op_id": "hosp-26",
+   "site_id": "hospital-aden",
+   "cost": 150,
+   "priority": 6,
+   "age_seconds": 3600,
+   "reedit_prob": 0.1
+  },
+  {
+   "op_id": "hosp-27",
+   "site_id": "hospital-aden",
+   "cost": 150,
+   "priority": 6,
+   "age_seconds": 3600,
+   "reedit_prob": 0.1
+  },
+  {
+   "op_id": "hosp-28",
+   "site_id": "hospital-aden",
+   "cost": 150,
+   "priority": 6,
+   "age_seconds": 3600,
+   "reedit_prob": 0.1
+  },
+  {
+   "op_id": "hosp-29",
+   "site_id": "hospital-aden",
+   "cost": 150,
+   "priority": 6,
+   "age_seconds": 3600,
+   "reedit_prob": 0.1
+  },
+  {
+   "op_id": "hosp-30",
+   "site_id": "hospital-aden",
+   "cost": 150,
+   "priority": 6,
+   "age_seconds": 3600,
+   "reedit_prob": 0.1
+  },
+  {
+   "op_id": "hosp-31",
+   "site_id": "hospital-aden",
+   "cost": 150,
+   "priority": 6,
+   "age_seconds": 3600,
+   "reedit_prob": 0.1
+  },
+  {
+   "op_id": "hosp-32",
+   "site_id": "hospital-aden",
+   "cost": 150,
+   "priority": 6,
+   "age_seconds": 3600,
+   "reedit_prob": 0.1
+  },
+  {
+   "op_id": "hosp-33",
+   "site_id": "hospital-aden",
+   "cost": 150,
+   "priority": 6,
+   "age_seconds": 3600,
+   "reedit_prob": 0.1
+  },
+  {
+   "op_id": "hosp-34",
+   "site_id": "hospital-aden",
+   "cost": 150,
+   "priority": 6,
+   "age_seconds": 3600,
+   "reedit_prob": 0.1
+  },
+  {
+   "op_id": "hosp-35",
+   "site_id": "hospital-aden",
+   "cost": 150,
+   "priority": 6,
+   "age_seconds": 3600,
+   "reedit_prob": 0.1
+  },
+  {
+   "op_id": "hosp-36",
+   "site_id": "hospital-aden",
+   "cost": 150,
+   "priority": 6,
+   "age_seconds": 3600,
+   "reedit_prob": 0.1
+  },
+  {
+   "op_id": "hosp-37",
+   "site_id": "hospital-aden",
+   "cost": 150,
+   "priority": 6,
+   "age_seconds": 3600,
+   "reedit_prob": 0.1
+  },
+  {
+   "op_id": "hosp-38",
+   "site_id": "hospital-aden",
+   "cost": 150,
+   "priority": 6,
+   "age_seconds": 3600,
+   "reedit_prob": 0.1
+  },
+  {
+   "op_id": "hosp-39",
+   "site_id": "hospital-aden",
+   "cost": 150,
+   "priority": 6,
+   "age_seconds": 3600,
+   "reedit_prob": 0.1
+  },
+  {
+   "op_id": "clinic-0",
+   "site_id": "clinic-taiz",
+   "cost": 600,
+   "priority": 9,
+   "age_seconds": 7200,
+   "reedit_prob": 0.05
+  },
+  {
+   "op_id": "clinic-1",
+   "site_id": "clinic-taiz",
+   "cost": 600,
+   "priority": 9,
+   "age_seconds": 7200,
+   "reedit_prob": 0.05
+  },
+  {
+   "op_id": "clinic-2",
+   "site_id": "clinic-taiz",
+   "cost": 600,
+   "priority": 9,
+   "age_seconds": 7200,
+   "reedit_prob": 0.05
+  },
+  {
+   "op_id": "clinic-3",
+   "site_id": "clinic-taiz",
+   "cost": 600,
+   "priority": 9,
+   "age_seconds": 7200,
+   "reedit_prob": 0.05
+  },
+  {
+   "op_id": "clinic-4",
+   "site_id": "clinic-taiz",
+   "cost": 600,
+   "priority": 5,
+   "age_seconds": 7200,
+   "reedit_prob": 0.05
+  },
+  {
+   "op_id": "clinic-5",
+   "site_id": "clinic-taiz",
+   "cost": 600,
+   "priority": 5,
+   "age_seconds": 7200,
+   "reedit_prob": 0.05
+  },
+  {
+   "op_id": "clinic-6",
+   "site_id": "clinic-taiz",
+   "cost": 600,
+   "priority": 5,
+   "age_seconds": 7200,
+   "reedit_prob": 0.05
+  },
+  {
+   "op_id": "clinic-7",
+   "site_id": "clinic-taiz",
+   "cost": 600,
+   "priority": 5,
+   "age_seconds": 7200,
+   "reedit_prob": 0.05
+  },
+  {
+   "op_id": "clinic-8",
+   "site_id": "clinic-taiz",
+   "cost": 600,
+   "priority": 5,
+   "age_seconds": 7200,
+   "reedit_prob": 0.05
+  },
+  {
+   "op_id": "clinic-9",
+   "site_id": "clinic-taiz",
+   "cost": 600,
+   "priority": 5,
+   "age_seconds": 7200,
+   "reedit_prob": 0.05
+  },
+  {
+   "op_id": "clinic-10",
+   "site_id": "clinic-taiz",
+   "cost": 600,
+   "priority": 5,
+   "age_seconds": 7200,
+   "reedit_prob": 0.05
+  },
+  {
+   "op_id": "clinic-11",
+   "site_id": "clinic-taiz",
+   "cost": 600,
+   "priority": 5,
+   "age_seconds": 7200,
+   "reedit_prob": 0.05
+  },
+  {
+   "op_id": "school-0",
+   "site_id": "school-sanaa",
+   "cost": 300,
+   "priority": 5,
+   "age_seconds": 3600,
+   "reedit_prob": 0.2
+  },
+  {
+   "op_id": "school-1",
+   "site_id": "school-sanaa",
+   "cost": 300,
+   "priority": 5,
+   "age_seconds": 3600,
+   "reedit_prob": 0.2
+  },
+  {
+   "op_id": "school-2",
+   "site_id": "school-sanaa",
+   "cost": 300,
+   "priority": 5,
+   "age_seconds": 3600,
+   "reedit_prob": 0.2
+  },
+  {
+   "op_id": "school-3",
+   "site_id": "school-sanaa",
+   "cost": 300,
+   "priority": 5,
+   "age_seconds": 3600,
+   "reedit_prob": 0.2
+  },
+  {
+   "op_id": "school-4",
+   "site_id": "school-sanaa",
+   "cost": 300,
+   "priority": 5,
+   "age_seconds": 3600,
+   "reedit_prob": 0.2
+  },
+  {
+   "op_id": "school-5",
+   "site_id": "school-sanaa",
+   "cost": 300,
+   "priority": 5,
+   "age_seconds": 3600,
+   "reedit_prob": 0.2
+  },
+  {
+   "op_id": "school-6",
+   "site_id": "school-sanaa",
+   "cost": 300,
+   "priority": 5,
+   "age_seconds": 3600,
+   "reedit_prob": 0.2
+  },
+  {
+   "op_id": "school-7",
+   "site_id": "school-sanaa",
+   "cost": 300,
+   "priority": 5,
+   "age_seconds": 3600,
+   "reedit_prob": 0.2
+  },
+  {
+   "op_id": "school-8",
+   "site_id": "school-sanaa",
+   "cost": 300,
+   "priority": 5,
+   "age_seconds": 3600,
+   "reedit_prob": 0.2
+  },
+  {
+   "op_id": "school-9",
+   "site_id": "school-sanaa",
+   "cost": 300,
+   "priority": 5,
+   "age_seconds": 3600,
+   "reedit_prob": 0.2
+  },
+  {
+   "op_id": "school-10",
+   "site_id": "school-sanaa",
+   "cost": 300,
+   "priority": 5,
+   "age_seconds": 3600,
+   "reedit_prob": 0.2
+  },
+  {
+   "op_id": "school-11",
+   "site_id": "school-sanaa",
+   "cost": 300,
+   "priority": 5,
+   "age_seconds": 3600,
+   "reedit_prob": 0.2
+  },
+  {
+   "op_id": "school-12",
+   "site_id": "school-sanaa",
+   "cost": 300,
+   "priority": 5,
+   "age_seconds": 3600,
+   "reedit_prob": 0.2
+  },
+  {
+   "op_id": "school-13",
+   "site_id": "school-sanaa",
+   "cost": 300,
+   "priority": 5,
+   "age_seconds": 3600,
+   "reedit_prob": 0.2
+  },
+  {
+   "op_id": "school-14",
+   "site_id": "school-sanaa",
+   "cost": 300,
+   "priority": 5,
+   "age_seconds": 3600,
+   "reedit_prob": 0.2
+  },
+  {
+   "op_id": "school-15",
+   "site_id": "school-sanaa",
+   "cost": 300,
+   "priority": 5,
+   "age_seconds": 3600,
+   "reedit_prob": 0.2
+  },
+  {
+   "op_id": "school-16",
+   "site_id": "school-sanaa",
+   "cost": 300,
+   "priority": 5,
+   "age_seconds": 3600,
+   "reedit_prob": 0.2
+  },
+  {
+   "op_id": "school-17",
+   "site_id": "school-sanaa",
+   "cost": 300,
+   "priority": 5,
+   "age_seconds": 3600,
+   "reedit_prob": 0.2
+  },
+  {
+   "op_id": "school-18",
+   "site_id": "school-sanaa",
+   "cost": 300,
+   "priority": 5,
+   "age_seconds": 3600,
+   "reedit_prob": 0.2
+  },
+  {
+   "op_id": "school-19",
+   "site_id": "school-sanaa",
+   "cost": 300,
+   "priority": 5,
+   "age_seconds": 3600,
+   "reedit_prob": 0.2
+  }
+ ]
+}
