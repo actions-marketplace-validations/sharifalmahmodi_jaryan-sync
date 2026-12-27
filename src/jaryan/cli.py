@@ -1,15 +1,17 @@
-"""Command line: init a hub, serve it, run the field demo, load-test it."""
+"""Command line: init a hub, serve it, demo, load-test, CI gate."""
 from __future__ import annotations
 
 import argparse
 import json
 import random
 import statistics
+import sys
 import threading
 import time
 import urllib.request
 
 from .client import JaryanClient
+from .gate import GateRefusal, compare_scenarios
 from .model import Operation
 from .server import serve
 from .store import Store
@@ -97,6 +99,40 @@ def cmd_loadtest(args):
     httpd.shutdown()
 
 
+def cmd_gate(args):
+    """CI gate: exit 1 naming violations, 0 pass, 3 refusal by name."""
+    try:
+        with open(args.baseline, encoding="utf-8") as fh:
+            baseline = json.load(fh)
+        with open(args.candidate, encoding="utf-8") as fh:
+            candidate = json.load(fh)
+        result = compare_scenarios(
+            baseline, candidate,
+            max_value_drop_pct=args.max_value_drop_pct,
+            max_worst_site_drop_pp=args.max_worst_site_drop_pp,
+            max_high_priority_drop_pp=args.max_high_priority_drop_pp)
+    except (OSError, json.JSONDecodeError, GateRefusal) as exc:
+        print(f"gate refused: {exc}", file=sys.stderr)
+        return 3
+    if args.format == "json":
+        print(json.dumps(result, ensure_ascii=False, indent=2))
+    else:
+        for label in ("baseline", "candidate"):
+            m = result[label]
+            print(f"{label}: value {m['delivered_value']} "
+                  f"({m['value_coverage_pct']}% of pending), worst site "
+                  f"{m['worst_site']} {m['worst_site_coverage_pct']}%, "
+                  f"high-priority {m['high_priority_coverage_pct']}%, "
+                  f"{m['selected_ops']}/{m['ops']} ops, "
+                  f"{m['bytes_used']}/{m['budget_bytes']}B")
+        if result["passed"]:
+            print("gate: PASS")
+        else:
+            for violation in result["violations"]:
+                print(f"gate: FAIL — {violation}")
+    return 0 if result["passed"] else 1
+
+
 def main(argv=None):
     p = argparse.ArgumentParser(prog="jaryan",
                                 description="Bandwidth-budgeted offline-first record sync")
@@ -113,9 +149,18 @@ def main(argv=None):
     pl.add_argument("--ops-per-site", type=int, default=500)
     pl.add_argument("--budget", type=int, default=65536)
     pl.set_defaults(fn=cmd_loadtest)
+    pg = sub.add_parser("gate", help="fail (exit 1) when a candidate "
+                        "scheduler scenario regresses vs a baseline")
+    pg.add_argument("--baseline", required=True)
+    pg.add_argument("--candidate", required=True)
+    pg.add_argument("--max-value-drop-pct", type=float, default=2.0)
+    pg.add_argument("--max-worst-site-drop-pp", type=float, default=2.0)
+    pg.add_argument("--max-high-priority-drop-pp", type=float, default=2.0)
+    pg.add_argument("--format", choices=["text", "json"], default="text")
+    pg.set_defaults(fn=cmd_gate)
     args = p.parse_args(argv)
-    args.fn(args)
+    return args.fn(args) or 0
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())
