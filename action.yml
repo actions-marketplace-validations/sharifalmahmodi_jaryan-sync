@@ -1,0 +1,39 @@
+name: Jaryan sync-schedule gate
+description: Fail CI when a candidate scheduler scenario regresses delivered value, worst-site coverage or high-priority coverage versus a baseline scenario.
+inputs:
+  baseline:
+    description: Baseline scenario JSON path
+    required: true
+  candidate:
+    description: Candidate scenario JSON path
+    required: true
+  max-value-drop-pct:
+    description: Allowed delivered-value drop in percent
+    required: false
+    default: "2"
+  max-worst-site-drop-pp:
+    description: Allowed worst-site value-coverage drop in percentage points
+    required: false
+    default: "2"
+  max-high-priority-drop-pp:
+    description: Allowed high-priority value-coverage drop in percentage points
+    required: false
+    default: "2"
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-python@v5
+      with:
+        python-version: "3.12"
+    - shell: bash
+      run: pip install "${{ github.action_path }}"
+    - shell: bash
+      run: >-
+        jaryan gate --baseline "${{ inputs.baseline }}"
+        --candidate "${{ inputs.candidate }}"
+        --max-value-drop-pct "${{ inputs.max-value-drop-pct }}"
+        --max-worst-site-drop-pp "${{ inputs.max-worst-site-drop-pp }}"
+        --max-high-priority-drop-pp "${{ inputs.max-high-priority-drop-pp }}"
+branding:
+  icon: refresh-cw
+  color: green

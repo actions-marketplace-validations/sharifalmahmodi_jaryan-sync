@@ -76,6 +76,25 @@ Delivered value is measured from the data itself: an edit still current
   still deletes (`docs/tombstone-register.json`, rerunnable script).
   The headline scheduler, delta, clock-coverage and identity metrics
   above are **unchanged and were not re-run** in 0.5.0.
+- CI sync-schedule gate (0.6.0): `jaryan gate --baseline day.json
+  --candidate day-v2.json` schedules both scenarios (pending-op workload
+  + scheduler config) and fails (exit 1, violations named) when
+  delivered value drops more than 2%, worst-site value coverage drops
+  more than 2pp, or high-priority (\u22658) coverage drops more than 2pp —
+  so removing the fairness floor cannot silently starve a rural clinic
+  in a pipeline, even when total value rises (on the shipped fixture it
+  rises 177.5 \u2192 207.2 while clinic-taiz and high-priority coverage
+  collapse to 0%; the gate fails it by name). Before, there was no gate
+  subcommand and no GitHub Action: `jaryan demo` exited 0 regardless of
+  configuration (measured live on 0.5.0). A composite `action.yml`
+  ships the same gate for CI (this repo's own workflow runs it on a
+  passing pair and asserts the regressed pair fails); not listed on
+  the Marketplace. Policy gate over scheduled (modelled) value,
+  thresholds operator choice; 35 tests; headline table unchanged,
+  declared not re-run ([docs/ci-gate.json](docs/ci-gate.json),
+  `scripts/ci_gate_benchmark.py`, fixtures in `examples/ci-gate/`).
+
+  ![CI gate failing a fairness-removal regression](docs/screenshots/08-ci-gate.png)
 - Load: 50 sites × 1,000 queued ops, 64 KB session budgets —
   **4,696 ops/s** end-to-end on one laptop core, median sync 174 ms.
 

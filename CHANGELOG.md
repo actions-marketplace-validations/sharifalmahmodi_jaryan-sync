@@ -3,6 +3,24 @@
 All notable changes follow semantic versioning. Dates are release dates;
 no history is backdated.
 
+## [0.6.0] - 2026-12-27
+### Added
+- CI sync-schedule gate: `jaryan gate --baseline --candidate` schedules
+  both scenarios (workload + scheduler config) with the same JARYAN
+  scheduler and fails (exit 1, violations named) when delivered value
+  drops >2%, worst-site value coverage drops >2pp, or high-priority
+  (>=8) coverage drops >2pp (all configurable; `--format json`;
+  uninterpretable scenario refused by name, exit 3). Delivered value
+  is scored with the full value model even when a candidate disables
+  staleness/re-edit terms. Composite `action.yml`; CI runs the shipped
+  action on a passing pair and asserts a regressed pair (fairness floor
+  removed: total value 177.5 -> 207.2 while clinic/high-priority
+  coverage collapse to 0%) fails. Before: no gate subcommand, no
+  action, `jaryan demo` exited 0 regardless (measured live on 0.5.0).
+  Benchmark: `scripts/ci_gate_benchmark.py`, `docs/ci-gate.json`,
+  fixtures `examples/ci-gate/`. Policy gate over scheduled value;
+  headline benchmark unchanged, not re-run. 35 tests.
+
 ## [0.5.0] - 2026-12-26
 ### Fixed
 - Tombstone register: deletion was a one-way latch — only
