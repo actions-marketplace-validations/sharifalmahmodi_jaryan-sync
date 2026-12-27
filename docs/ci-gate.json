@@ -1,0 +1,90 @@
+{
+  "legacy_0_5_0_measured_live": {
+    "gate_subcommand": "invalid choice, exit 2",
+    "action_yml": false,
+    "demo_exit": 0
+  },
+  "passing_exit": 0,
+  "passing": {
+    "baseline": {
+      "budget_bytes": 6000,
+      "ops": 72,
+      "selected_ops": 34,
+      "bytes_used": 5700,
+      "budget_use_pct": 95.0,
+      "delivered_value": 177.451,
+      "value_coverage_pct": 50.65,
+      "per_site_value_coverage_pct": {
+        "clinic-taiz": 11.84,
+        "hospital-aden": 80.0,
+        "school-sanaa": 5.0
+      },
+      "worst_site": "school-sanaa",
+      "worst_site_coverage_pct": 5.0,
+      "high_priority_coverage_pct": 25.0
+    },
+    "candidate": {
+      "budget_bytes": 6000,
+      "ops": 72,
+      "selected_ops": 34,
+      "bytes_used": 5700,
+      "budget_use_pct": 95.0,
+      "delivered_value": 177.451,
+      "value_coverage_pct": 50.65,
+      "per_site_value_coverage_pct": {
+        "clinic-taiz": 11.84,
+        "hospital-aden": 80.0,
+        "school-sanaa": 5.0
+      },
+      "worst_site": "school-sanaa",
+      "worst_site_coverage_pct": 5.0,
+      "high_priority_coverage_pct": 25.0
+    },
+    "violations": [],
+    "passed": true
+  },
+  "regressed_exit": 1,
+  "regressed": {
+    "baseline": {
+      "budget_bytes": 6000,
+      "ops": 72,
+      "selected_ops": 34,
+      "bytes_used": 5700,
+      "budget_use_pct": 95.0,
+      "delivered_value": 177.451,
+      "value_coverage_pct": 50.65,
+      "per_site_value_coverage_pct": {
+        "clinic-taiz": 11.84,
+        "hospital-aden": 80.0,
+        "school-sanaa": 5.0
+      },
+      "worst_site": "school-sanaa",
+      "worst_site_coverage_pct": 5.0,
+      "high_priority_coverage_pct": 25.0
+    },
+    "candidate": {
+      "budget_bytes": 6000,
+      "ops": 72,
+      "selected_ops": 40,
+      "bytes_used": 6000,
+      "budget_use_pct": 100.0,
+      "delivered_value": 207.185,
+      "value_coverage_pct": 59.14,
+      "per_site_value_coverage_pct": {
+        "clinic-taiz": 0.0,
+        "hospital-aden": 100.0,
+        "school-sanaa": 0.0
+      },
+      "worst_site": "clinic-taiz",
+      "worst_site_coverage_pct": 0.0,
+      "high_priority_coverage_pct": 0.0
+    },
+    "violations": [
+      "worst-site value coverage dropped 5.0pp (school-sanaa 5.0% -> clinic-taiz 0.0%), allowed 2.0pp",
+      "high-priority value coverage dropped 25.0pp (25.0% -> 0.0%), allowed 2.0pp"
+    ],
+    "passed": false
+  },
+  "missing_candidate_exit": 3,
+  "residual": "policy gate over scheduled (modelled) value, not realised field delivery; thresholds are operator choice"
+}
