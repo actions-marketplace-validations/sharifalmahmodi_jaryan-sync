@@ -435,5 +435,64 @@ class TestTombstoneRegister(unittest.TestCase):
         self.assertTrue(plan2["operations"][0]["deleted"])
 
 
+class TestCiGate(unittest.TestCase):
+    """0.6.0: removing the fairness floor must fail by name."""
+
+    def _scenario(self, config):
+        ops = ([{"op_id": f"hosp-{i}", "site_id": "hospital-aden",
+                 "cost": 150, "priority": 6, "age_seconds": 3600,
+                 "reedit_prob": 0.1} for i in range(40)]
+               + [{"op_id": f"clinic-{i}", "site_id": "clinic-taiz",
+                   "cost": 600, "priority": 9 if i < 4 else 5,
+                   "age_seconds": 7200, "reedit_prob": 0.05}
+                  for i in range(12)]
+               + [{"op_id": f"school-{i}", "site_id": "school-sanaa",
+                   "cost": 300, "priority": 5, "age_seconds": 3600,
+                   "reedit_prob": 0.2} for i in range(20)])
+        return {"budget_bytes": 6000, "config": config, "ops": ops}
+
+    def test_gate_passes_identical_and_fails_fairness_removal(self):
+        from jaryan.gate import compare_scenarios
+        base = self._scenario({"floor_share": 0.5})
+        self.assertTrue(compare_scenarios(base, base)["passed"])
+        cand = self._scenario({"floor_share": 0.0, "use_fairness": False})
+        result = compare_scenarios(base, cand)
+        self.assertFalse(result["passed"])
+        self.assertTrue(any("worst-site" in v
+                            for v in result["violations"]))
+        self.assertTrue(any("high-priority" in v
+                            for v in result["violations"]))
+        # total value rises while equity collapses: the gate must not
+        # be fooled by the aggregate.
+        self.assertGreater(result["candidate"]["delivered_value"],
+                           result["baseline"]["delivered_value"])
+
+    def test_gate_refuses_uninterpretable_scenario_by_name(self):
+        from jaryan.gate import GateRefusal, compare_scenarios
+        base = self._scenario({"floor_share": 0.5})
+        bad = self._scenario({"floor_share": 0.5, "bogus": 1})
+        with self.assertRaises(GateRefusal):
+            compare_scenarios(base, bad)
+
+    def test_gate_cli_exit_codes(self):
+        import json as _json
+        import tempfile
+        from pathlib import Path
+        from jaryan.cli import main
+        base = self._scenario({"floor_share": 0.5})
+        cand = self._scenario({"floor_share": 0.0, "use_fairness": False})
+        with tempfile.TemporaryDirectory() as td:
+            b = Path(td) / "b.json"; c = Path(td) / "c.json"
+            b.write_text(_json.dumps(base)); c.write_text(_json.dumps(base))
+            self.assertEqual(main(["gate", "--baseline", str(b),
+                                   "--candidate", str(c)]), 0)
+            c.write_text(_json.dumps(cand))
+            self.assertEqual(main(["gate", "--baseline", str(b),
+                                   "--candidate", str(c)]), 1)
+            self.assertEqual(main(["gate", "--baseline", str(b),
+                                   "--candidate",
+                                   str(Path(td) / "missing.json")]), 3)
+
+
 if __name__ == "__main__":
     unittest.main()
