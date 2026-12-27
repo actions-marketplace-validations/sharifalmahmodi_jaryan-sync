@@ -1,5 +1,6 @@
 name: Jaryan sync-schedule gate
-description: Fail CI when a candidate scheduler scenario regresses delivered value, worst-site coverage or high-priority coverage versus a baseline scenario.
+description: "Fail CI when a scheduler scenario regresses delivered value, worst-site or high-priority coverage vs a baseline."
+author: "Sharif Ahmed Mohammed Musaed AL-MAHMODI"
 inputs:
   baseline:
     description: Baseline scenario JSON path
