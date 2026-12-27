@@ -17,3 +17,17 @@ jobs:
         run: python -m unittest discover -s tests -v
       - name: Field demo smoke test
         run: jaryan demo --budget 6000
+  sync-gate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./
+        with:
+          baseline: examples/ci-gate/baseline.json
+          candidate: examples/ci-gate/candidate-pass.json
+      - name: regressed schedule must fail the gate
+        shell: bash
+        run: |
+          if jaryan gate --baseline examples/ci-gate/baseline.json --candidate examples/ci-gate/candidate-regressed.json; then
+            echo "gate unexpectedly passed a regressed schedule"; exit 1
+          fi
