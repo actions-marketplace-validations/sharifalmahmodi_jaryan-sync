@@ -494,5 +494,67 @@ class TestCiGate(unittest.TestCase):
                                    str(Path(td) / "missing.json")]), 3)
 
 
+class TestCausalStamp(unittest.TestCase):
+    """0.7.0: causal depth counts the writer's own history once."""
+
+    def _client_op(self, op_id, site, seq, fields, seen=None,
+                   deleted=False):
+        # JaryanClient.write style: deps = full clock incl. own seq.
+        deps = dict(seen or {})
+        deps[site] = seq
+        return Operation(op_id=op_id, record_id="rec-1", site_id=site,
+                         seq=seq, fields=fields, deps=deps, priority=5,
+                         created_at=1700000000.0 + seq, deleted=deleted)
+
+    def test_busy_to_quiet_causal_edit_wins(self):
+        for s in (1, 2, 3, 50, 100, 200):
+            a = self._client_op("a", "clinic-a", s, {"v": "old"})
+            b = self._client_op("b", "clinic-b", 1, {"v": "new"},
+                                seen={"clinic-a": s})
+            for perm in itertools.permutations([a, b]):
+                self.assertEqual(
+                    materialise(list(perm))["rec-1"].values(),
+                    {"v": "new"})
+
+    def test_cross_site_delete_recreate_and_chain(self):
+        delete = self._client_op("a", "clinic-a", 100, {}, deleted=True)
+        recreate = self._client_op("b", "clinic-b", 1,
+                                   {"v": "recreated"},
+                                   seen={"clinic-a": 100})
+        st = materialise([delete, recreate])["rec-1"]
+        self.assertFalse(st.deleted)
+        self.assertEqual(st.values(), {"v": "recreated"})
+        chain = [self._client_op("a2", "clinic-a", 100, {"v": "a"}),
+                 self._client_op("b2", "clinic-b", 1, {"v": "b"},
+                                 seen={"clinic-a": 100}),
+                 self._client_op("c2", "clinic-c", 1, {"v": "c"},
+                                 seen={"clinic-a": 100, "clinic-b": 1})]
+        self.assertEqual(materialise(chain)["rec-1"].values(),
+                         {"v": "c"})
+
+    def test_deps_convention_invariant_and_concurrent_control(self):
+        from jaryan.model import RecordState
+        a_in = self._client_op("a", "clinic-a", 100, {"v": "old"})
+        b_in = self._client_op("b", "clinic-b", 1, {"v": "new"},
+                               seen={"clinic-a": 100})
+        a_ex = Operation("a", "rec-1", "clinic-a", 100, {"v": "old"},
+                         deps={"clinic-a": 99})
+        b_ex = Operation("b", "rec-1", "clinic-b", 1, {"v": "new"},
+                         deps={"clinic-a": 100, "clinic-b": 0})
+        self.assertEqual(RecordState._stamp(a_in),
+                         RecordState._stamp(a_ex))
+        self.assertEqual(RecordState._stamp(b_in),
+                         RecordState._stamp(b_ex))
+        self.assertEqual(materialise([a_ex, b_ex])["rec-1"].values(),
+                         {"v": "new"})
+        # Control: concurrent writes still converge identically in
+        # both orders, duplicates included.
+        conc = [self._client_op("a3", "clinic-a", 5, {"v": "a"}),
+                self._client_op("b3", "clinic-b", 3, {"v": "b"})]
+        digests = {materialise(list(p) + conc)["rec-1"].digest()
+                   for p in itertools.permutations(conc)}
+        self.assertEqual(len(digests), 1)
+
+
 if __name__ == "__main__":
     unittest.main()
