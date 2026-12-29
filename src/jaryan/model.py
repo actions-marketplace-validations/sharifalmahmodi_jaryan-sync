@@ -66,7 +66,10 @@ class Operation:
 
     ``fields`` holds only the changed fields (field-level delta).  ``deps``
     is the vector clock of everything the writer had seen, which makes the
-    causal-closure requirement explicit for the scheduler.
+    causal-closure requirement explicit for the scheduler.  ``deps`` may
+    carry the writer's own entry either as ``seq`` (JaryanClient style:
+    the full clock after ticking) or as ``seq - 1`` / absent; the merge
+    stamp counts the writer's own history once either way (0.7.0).
     """
     op_id: str
     record_id: str
@@ -108,10 +111,12 @@ class FieldState:
 class RecordState:
     """Materialised view of one record after applying operations.
 
-    Merge rule: per-field last-writer-wins ordered by (seq-of-origin-clock
-    sum, site_id).  Because the stamp is a total order and merge keeps the
-    maximum, merge is commutative, associative and idempotent - the three
-    properties that make offline convergence safe.
+    Merge rule: per-field last-writer-wins ordered by (causal depth,
+    site_id), where causal depth is the vector-clock sum with the
+    writer's own entry counted once (0.7.0).  Because the stamp is a
+    total order and merge keeps the maximum, merge is commutative,
+    associative and idempotent - the three properties that make
+    offline convergence safe.
     """
 
     def __init__(self, record_id: str):
@@ -124,7 +129,22 @@ class RecordState:
     def _stamp(op: Operation) -> tuple:
         # Causal depth first (an op that saw more history wins), then a
         # deterministic site tie-break so concurrent writes converge.
-        depth = sum(op.deps.values()) + op.seq
+        # Depth is the vector-clock sum with the writer's own entry
+        # counted once (0.7.0): sum of the other sites' entries plus
+        # max(seq, deps[own]). Before 0.7.0 depth was
+        # sum(deps.values()) + seq, which counted a busy site's own
+        # history roughly twice (seq 100, deps {self: 100} -> 200)
+        # while a quiet site that had seen all 100 writes and added
+        # one of its own scored 102 — so the causally-later edit lost
+        # LWW in 198/200 swept cases and a cross-site recreate after
+        # a busy site's delete stayed deleted until the quiet site
+        # reached seq 50 (measured live on 0.6.0,
+        # docs/causal-stamp.json). Counting the own entry once also
+        # makes the stamp invariant to whether deps carries the
+        # writer's own entry as seq (client style) or seq - 1.
+        depth = (sum(v for site, v in op.deps.items()
+                     if site != op.site_id)
+                 + max(op.seq, op.deps.get(op.site_id, 0)))
         return (depth, op.site_id, op.op_id)
 
     def apply(self, op: Operation) -> bool:
