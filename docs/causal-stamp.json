@@ -1,0 +1,45 @@
+{
+  "legacy_0_6_0_measured_live": {
+    "b1_causal_edit_wins_of_200": 2,
+    "b2_recreate_deleted": true,
+    "b2_clinic_b_seq_needed_to_resurrect": 50,
+    "b3_stamp_depths_incl_own": [
+      200,
+      102
+    ],
+    "b3_stamp_depths_excl_own": [
+      199,
+      101
+    ],
+    "b3_winner_incl_own": "old",
+    "b3_winner_excl_own": "old",
+    "b5_final_value": "a"
+  },
+  "current": {
+    "b1_causal_edit_wins_of_200": 200,
+    "b2_recreate_deleted": false,
+    "b2_recreate_values": {
+      "v": "recreated"
+    },
+    "b3_stamp_depths_incl_own": [
+      100,
+      101
+    ],
+    "b3_stamp_depths_excl_own": [
+      100,
+      101
+    ],
+    "b3_winner_incl_own": "new",
+    "b3_winner_excl_own": "new",
+    "b5_final_value": "c"
+  },
+  "bars": {
+    "B1_causal_edit_wins_200_of_200": true,
+    "B2_recreate_resurrects": true,
+    "B3_convention_invariant": true,
+    "B4_controls_unchanged": true,
+    "B5_chain_final_is_c": true
+  },
+  "all_bars_hold": true,
+  "residual": "stamp depth still trusts the claimed deps vector of an authenticated site (envelope bounds on deps/priority are a separate contract); concurrent writes still resolve by causal depth then site tie-break, so a busy site wins concurrent edits by design"
+}
