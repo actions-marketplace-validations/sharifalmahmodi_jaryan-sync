@@ -3,6 +3,38 @@
 All notable changes follow semantic versioning. Dates are release dates;
 no history is backdated.
 
+## [0.8.0] - 2026-12-30
+### Fixed
+- Op envelope: the HTTP wire door validated op structure (0.4.0) but
+  not its numeric envelope, so an op claiming `deps` of another site
+  at seq 10^12 was accepted and its causal depth froze the record
+  against a legitimate seq-5000 edit that had seen it; own seq 10^12
+  and negative `deps` were accepted; `priority` accepted any integer
+  (10^9 dominates the scheduler's value model, despite the documented
+  1..10); `created_at` NaN/inf and NaN/inf nested in `fields` were
+  accepted and stored, leaving bare NaN/Infinity tokens in the
+  canonical payload that strict JSON parsers reject; and unknown op
+  keys were silently dropped, so a typo'd `"priorty": 10` became the
+  default priority 5 (all measured live on unmodified 0.7.0,
+  including a poison op pushed over HTTP 200 overwriting the record).
+  `parse_operation` now refuses by name (`MalformedOperation`, HTTP
+  400, zero writes): unknown keys, seq outside [1, 2^31-1], deps
+  entries outside [0, 2^31-1], priority outside [1, 10], non-finite
+  or negative `created_at`, and non-finite/non-JSON values nested in
+  `fields`. Client-style ops round-trip byte-identical, boundary
+  values (priority 1/10, deps 0, seq 1, created_at 0) accepted, exact
+  duplicates still count as duplicates. Pre-registered bars B1-B5
+  (`docs/op-envelope.json`, `scripts/op_envelope_benchmark.py`).
+  Declared breaking change: clients sending extra op keys or
+  out-of-envelope values are now refused instead of silently
+  accepted/downgraded. Residuals: bounds are sanity limits, not proof
+  of causal honesty — an authenticated site can still claim large
+  in-bounds deps/seq and stamp depth still trusts the claimed `deps`
+  vector; direct in-process `Store`/`Operation` construction remains
+  the trusted local path, not envelope-checked. Headline scheduler /
+  delta / clock-coverage / identity / tombstone / gate / causal-stamp
+  metrics unchanged, not re-run. 42 tests.
+
 ## [0.7.0] - 2026-12-29
 ### Fixed
 - Causal stamp: LWW depth was `sum(deps.values()) + seq`, counting a
