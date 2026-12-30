@@ -35,6 +35,10 @@ import zlib
 from dataclasses import dataclass
 from typing import Dict, List, Tuple
 
+from .limits import (MAX_BLOCK_SIZE, MAX_DELTA_BYTES,
+                     MAX_DELTA_INSTRUCTIONS, MIN_BLOCK_SIZE,
+                     ResourceLimitError, check_int)
+
 BLOCK = 512
 _MOD = 65521  # Adler-32 prime, as in rsync's weak checksum family
 
@@ -98,27 +102,49 @@ def _digest(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 
 
+def _check_payload(name: str, data: bytes) -> bytes:
+    if not isinstance(data, (bytes, bytearray)) \
+            or len(data) > MAX_DELTA_BYTES:
+        raise ResourceLimitError(
+            f"{name} must be bytes of at most {MAX_DELTA_BYTES} bytes")
+    return bytes(data)
+
+
 def encode_delta(old: bytes, new: bytes, block_size: int = BLOCK) -> Delta:
+    """Encode ``new`` against ``old`` (resource envelope, 0.9.0).
+
+    Payloads and ``block_size`` are capped by name before scanning.
+    The scan itself no longer recomputes a 512-byte weak+strong hash
+    at every byte offset (60KB of differing payload took 6.5s on
+    0.8.0): blocks are indexed by their first 16 bytes and a window
+    is compared in C only when its prefix can match. Instructions
+    are identical to the hash-index version — a match is still an
+    exact block equality, first occurrence wins.
+    """
+    old = _check_payload("old", old)
+    new = _check_payload("new", new)
+    check_int("block_size", block_size, MIN_BLOCK_SIZE, MAX_BLOCK_SIZE)
     base_sha, result_sha = _digest(old), _digest(new)
     if old == new:
         return Delta([], block_size, len(old), len(new), base_sha, result_sha)
     if len(old) < block_size or len(new) < block_size:
         return Delta([("lit", new)], block_size, len(old), len(new),
                      base_sha, result_sha)
-    index: Dict[Tuple[int, bytes], int] = {}
+    prefix = min(16, block_size)
+    index: Dict[bytes, List[int]] = {}
     for i in range(0, len(old) - block_size + 1, block_size):
-        blk = old[i:i + block_size]
-        index.setdefault((_weak(blk), _strong(blk)), i // block_size)
+        index.setdefault(old[i:i + prefix], []).append(i // block_size)
     instructions: List[tuple] = []
     literal = bytearray()
     pos = 0
     while pos < len(new):
         matched = None
         if pos + block_size <= len(new):
-            window = new[pos:pos + block_size]
-            key = (_weak(window), _strong(window))
-            if key in index:
-                matched = index[key]
+            for block_index in index.get(new[pos:pos + prefix], ()):
+                start = block_index * block_size
+                if old[start:start + block_size] == new[pos:pos + block_size]:
+                    matched = block_index
+                    break
         if matched is not None:
             if literal:
                 instructions.append(("lit", bytes(literal)))
@@ -128,6 +154,10 @@ def encode_delta(old: bytes, new: bytes, block_size: int = BLOCK) -> Delta:
         else:
             literal.append(new[pos])
             pos += 1
+        if len(instructions) > MAX_DELTA_INSTRUCTIONS:
+            raise ResourceLimitError(
+                f"instructions would exceed {MAX_DELTA_INSTRUCTIONS}; "
+                f"use a larger block_size")
     if literal:
         instructions.append(("lit", bytes(literal)))
     return Delta(instructions, block_size, len(old), len(new),
@@ -135,20 +165,51 @@ def encode_delta(old: bytes, new: bytes, block_size: int = BLOCK) -> Delta:
 
 
 def apply_delta(old: bytes, delta: Delta) -> bytes:
+    """Apply ``delta`` to ``old`` (resource envelope, 0.9.0).
+
+    The reconstructed length is computed and capped *before* any
+    output is allocated: on 0.8.0 a delta of 200,000 copy
+    instructions against a 512-byte base allocated a 102MB result
+    before the length check ran.
+    """
+    old = _check_payload("old", old)
+    check_int("block_size", delta.block_size, MIN_BLOCK_SIZE,
+              MAX_BLOCK_SIZE)
+    check_int("new_len", delta.new_len, 0, MAX_DELTA_BYTES)
+    if not isinstance(delta.instructions, (list, tuple)) \
+            or len(delta.instructions) > MAX_DELTA_INSTRUCTIONS:
+        raise ResourceLimitError(
+            f"instructions must hold at most "
+            f"{MAX_DELTA_INSTRUCTIONS} entries")
     if delta.base_sha256 and _digest(old) != delta.base_sha256:
         raise DeltaBaseMismatch(
             "delta base digest does not match the supplied base payload; "
             "re-request a delta against the actual base or a full payload")
-    out = bytearray()
     bs = delta.block_size
+    total = 0
+    for kind, payload in delta.instructions:
+        if kind == "copy":
+            check_int("instructions copy block_index", payload, 0,
+                      max(0, (len(old) - 1) // bs) if old else 0)
+            total += len(old[payload * bs:(payload + 1) * bs])
+        elif kind == "lit":
+            if not isinstance(payload, (bytes, bytearray)):
+                raise DeltaCorrupt("literal instruction payload must be bytes")
+            total += len(payload)
+        else:
+            raise DeltaCorrupt(f"unknown instruction kind {kind!r}")
+        if total > MAX_DELTA_BYTES:
+            raise ResourceLimitError(
+                f"instructions reconstruct over {MAX_DELTA_BYTES} bytes")
+    if total != delta.new_len:
+        raise DeltaCorrupt("delta length mismatch")
+    out = bytearray()
     for kind, payload in delta.instructions:
         if kind == "copy":
             out += old[payload * bs:(payload + 1) * bs]
         else:
             out += payload
     result = bytes(out)
-    if len(result) != delta.new_len:
-        raise DeltaCorrupt("delta length mismatch")
     if delta.result_sha256 and _digest(result) != delta.result_sha256:
         raise DeltaCorrupt("reconstructed payload digest mismatch")
     return result

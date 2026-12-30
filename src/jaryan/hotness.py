@@ -19,6 +19,10 @@ import math
 from dataclasses import dataclass
 from typing import Dict, List, Sequence, Tuple
 
+from .limits import (MAX_FEATURES, MAX_TRAIN_EPOCHS, MAX_TRAIN_ROWS,
+                     MAX_TRAIN_WORK, ResourceLimitError, check_int,
+                     check_number)
+
 FEATURES = [
     "bias", "log_size", "size_change_ratio", "log_minutes_since_prev",
     "edits_last_day", "log_editor_edits", "is_bot", "is_minor",
@@ -29,6 +33,14 @@ FEATURES = [
 def featurise(size: int, prev_size: int, minutes_since_prev: float,
               edits_last_day: int, editor_edits: int, is_bot: bool,
               is_minor: bool, hour: int, is_new: bool) -> List[float]:
+    # Resource envelope (0.9.0): absurd magnitudes (size=10**400)
+    # previously raised a bare OverflowError inside math.log1p.
+    check_int("size", size, 0, 2 ** 63 - 1)
+    check_int("prev_size", prev_size, 0, 2 ** 63 - 1)
+    check_number("minutes_since_prev", minutes_since_prev, 0, 1e12)
+    check_int("edits_last_day", edits_last_day, 0, 10 ** 9)
+    check_int("editor_edits", editor_edits, 0, 10 ** 9)
+    check_int("hour", hour, 0, 23)
     return [
         1.0,
         math.log1p(max(size, 0)) / 10.0,
@@ -60,14 +72,54 @@ class HotnessModel:
 
     @classmethod
     def from_json(cls, s: str) -> "HotnessModel":
+        if not isinstance(s, str) or len(s) > 65_536:
+            raise ResourceLimitError(
+                "model JSON must be a string of at most 65536 characters")
         d = json.loads(s)
-        return cls(d["weights"], d.get("horizon_hours", 6.0))
+        weights = d["weights"] if isinstance(d, dict) else None
+        if not isinstance(weights, list) or not weights \
+                or len(weights) > MAX_FEATURES:
+            raise ResourceLimitError(
+                f"weights must be a list of at most {MAX_FEATURES} numbers")
+        weights = [check_number(f"weights[{i}]", w, -1e6, 1e6)
+                   for i, w in enumerate(weights)]
+        horizon = check_number("horizon_hours",
+                               d.get("horizon_hours", 6.0), 1e-9, 87_600)
+        return cls(weights, horizon)
 
 
 def train_logistic(X: List[List[float]], y: List[int], epochs: int = 300,
                    lr: float = 0.5, l2: float = 1e-4) -> HotnessModel:
-    """Full-batch gradient descent with L2; deterministic, dependency-free."""
-    n, d = len(X), len(X[0])
+    """Full-batch gradient descent with L2; deterministic, dependency-free.
+
+    Resource envelope (0.9.0): rows, epochs and their product are
+    capped by name before training (20 rows x 20,000 epochs ran
+    1.056s on 0.8.0; an empty X raised a bare IndexError).
+    """
+    if not isinstance(X, (list, tuple)) or not X \
+            or len(X) > MAX_TRAIN_ROWS:
+        raise ResourceLimitError(
+            f"X must hold between 1 and {MAX_TRAIN_ROWS} rows")
+    check_int("epochs", epochs, 1, MAX_TRAIN_EPOCHS)
+    if len(X) * epochs > MAX_TRAIN_WORK:
+        raise ResourceLimitError(
+            f"epochs {epochs} over {len(X)} rows exceeds the "
+            f"{MAX_TRAIN_WORK} row-epoch work limit")
+    check_number("lr", lr, 1e-12, 10)
+    check_number("l2", l2, 0, 1)
+    if not isinstance(y, (list, tuple)) or len(y) != len(X):
+        raise ResourceLimitError("y must hold one label per row of X")
+    width = len(X[0]) if isinstance(X[0], (list, tuple)) else 0
+    if not width or width > MAX_FEATURES:
+        raise ResourceLimitError(
+            f"X rows must hold between 1 and {MAX_FEATURES} features")
+    for i, row in enumerate(X):
+        if not isinstance(row, (list, tuple)) or len(row) != width:
+            raise ResourceLimitError(
+                f"X[{i}] must hold {width} features like X[0]")
+        for j, value in enumerate(row):
+            check_number(f"X[{i}][{j}]", value, -1e6, 1e6)
+    n, d = len(X), width
     w = [0.0] * d
     # class-balance weighting: re-edits are the minority that matters
     pos = max(1, sum(y))

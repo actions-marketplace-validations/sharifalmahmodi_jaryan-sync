@@ -14,6 +14,10 @@ import time
 import urllib.request
 from typing import Any, Dict, Optional
 
+from .limits import (MAX_BODY_BYTES, MAX_BUDGET_BYTES, MAX_OPS_PER_BATCH,
+                     MAX_RESPONSE_BYTES, MAX_SEEN_OP_IDS,
+                     ResourceLimitError, check_id, check_int,
+                     validate_fields)
 from .model import Operation, VectorClock
 from .scheduler import PendingOp, jaryan_schedule
 
@@ -21,6 +25,7 @@ from .scheduler import PendingOp, jaryan_schedule
 class JaryanClient:
     def __init__(self, site_id: str, hub_url: str, token: str,
                  queue_path: str = ":memory:"):
+        check_id("site_id", site_id)
         self.site_id = site_id
         self.hub_url = hub_url.rstrip("/")
         self.token = token
@@ -53,6 +58,14 @@ class JaryanClient:
 
     def write(self, record_id: str, fields: Dict[str, Any],
               priority: int = 5, deleted: bool = False) -> Operation:
+        # Client pre-check (0.9.0): refuse by name before ticking the
+        # clock or queueing, so an out-of-envelope write consumes no
+        # seq and never reaches the hub.
+        check_id("record_id", record_id)
+        validate_fields(fields, "fields")
+        check_int("priority", priority, 1, 10)
+        if not isinstance(deleted, bool):
+            raise ResourceLimitError("deleted must be a boolean")
         seq = self.clock.tick(self.site_id)
         op = Operation.new(record_id, self.site_id, seq, fields,
                            deps=self.clock.to_dict(), priority=priority,
@@ -68,15 +81,30 @@ class JaryanClient:
             "SELECT COUNT(*) FROM queue WHERE acked=0").fetchone()[0]
 
     def _call(self, method: str, path: str, body: Optional[dict] = None):
+        data = json.dumps(body).encode() if body is not None else None
+        if data is not None and len(data) > MAX_BODY_BYTES:
+            raise ResourceLimitError(
+                f"request body of {len(data)} bytes exceeds the "
+                f"{MAX_BODY_BYTES}-byte limit")
         req = urllib.request.Request(
-            self.hub_url + path, method=method,
-            data=json.dumps(body).encode() if body is not None else None,
+            self.hub_url + path, method=method, data=data,
             headers={"Authorization": f"Bearer {self.token}",
                      "Content-Type": "application/json"})
         with urllib.request.urlopen(req, timeout=30) as resp:
-            return json.loads(resp.read())
+            raw = resp.read(MAX_RESPONSE_BYTES + 1)
+        if len(raw) > MAX_RESPONSE_BYTES:
+            raise ResourceLimitError(
+                f"hub response exceeds the {MAX_RESPONSE_BYTES}-byte "
+                f"limit")
+        return json.loads(raw)
 
     def sync(self, budget_bytes: int) -> Dict[str, Any]:
+        check_int("budget_bytes", budget_bytes, 0, MAX_BUDGET_BYTES)
+        if len(self.seen) > MAX_SEEN_OP_IDS:
+            raise ResourceLimitError(
+                f"seen_op_ids holds {len(self.seen)} exceptions, over "
+                f"the {MAX_SEEN_OP_IDS} limit; sync with a larger "
+                f"budget so coverage can advance")
         rows = self.db.execute(
             "SELECT payload FROM queue WHERE acked=0").fetchall()
         ops = [json.loads(r[0]) for r in rows]
@@ -93,11 +121,31 @@ class JaryanClient:
         chosen = set(sched.selected)
         push = [o for o in ops if o["op_id"] in chosen]
         spent = sched.total_cost
-        pushed = self._call("POST", "/ops", {"operations": push}) if push else \
-            {"accepted": 0, "duplicates": 0}
+        # Push in bounded chunks (0.9.0): each request stays within
+        # the hub's body and batch caps however large the queue or
+        # the individual ops are; a chunk is acked only after the
+        # hub accepts it.
+        pushed = {"accepted": 0, "duplicates": 0}
+        chunk, chunk_bytes = [], 0
+        def flush(chunk):
+            if not chunk:
+                return
+            result = self._call("POST", "/ops", {"operations": chunk})
+            pushed["accepted"] += result.get("accepted", 0)
+            pushed["duplicates"] += result.get("duplicates", 0)
+            for o in chunk:
+                self.db.execute(
+                    "UPDATE queue SET acked=1 WHERE op_id=?", (o["op_id"],))
+            self.db.commit()
         for o in push:
-            self.db.execute("UPDATE queue SET acked=1 WHERE op_id=?", (o["op_id"],))
-        self.db.commit()
+            size = len(json.dumps(o, ensure_ascii=False).encode()) + 1
+            if chunk and (len(chunk) >= MAX_OPS_PER_BATCH
+                          or chunk_bytes + size > MAX_BODY_BYTES - 64):
+                flush(chunk)
+                chunk, chunk_bytes = [], 0
+            chunk.append(o)
+            chunk_bytes += size
+        flush(chunk)
         # Pull: hub runs JARYAN against the same budget for the return leg.
         plan = self._call("POST", "/sync/plan",
                           {"clock": self.clock.to_dict(),
