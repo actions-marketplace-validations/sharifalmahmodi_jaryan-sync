@@ -12,6 +12,10 @@ import threading
 import time
 from typing import Any, Dict, List, Optional
 
+from .limits import (MAX_ID_CHARS, MAX_LIST_LIMIT, MAX_OPS_PER_BATCH,
+                     MAX_SITE_KIND_CHARS, MAX_SITE_NAME_CHARS,
+                     ResourceLimitError, check_id, check_int, check_text,
+                     validate_clock, validate_operation)
 from .model import Operation, RecordState, canonical_json
 
 SCHEMA_VERSION = 1
@@ -80,11 +84,17 @@ class Store:
     def add_site(self, site_id: str, name: str, kind: str = "clinic") -> str:
         """Register a site and return its bearer token (shown once).
 
+        Resource envelope (0.9.0): site_id/name/kind are length-capped
+        by name (a 2MB name was stored verbatim via POST /sites).
+
         Re-registering an existing site ROTATES its credential
         (0.4.0): every prior token for the site is revoked before the
         new one is minted, and the rotation is audit-logged. Before
         0.4.0 the old tokens stayed valid alongside the new one.
         """
+        check_id("site_id", site_id)
+        check_text("name", name, MAX_SITE_NAME_CHARS)
+        check_text("kind", kind, MAX_SITE_KIND_CHARS)
         token = secrets.token_urlsafe(32)
         with self._lock:
             cur = self.db.execute(
@@ -165,6 +175,16 @@ class Store:
         writes, including valid companion ops in the same batch.
         Caller must hold the lock.
         """
+        if not isinstance(ops, (list, tuple)) \
+                or len(ops) > MAX_OPS_PER_BATCH:
+            raise ResourceLimitError(
+                f"operations must hold at most {MAX_OPS_PER_BATCH} ops "
+                f"per batch")
+        for i, op in enumerate(ops):
+            if not isinstance(op, Operation):
+                raise ResourceLimitError(
+                    f"operations[{i}] must be an Operation")
+            validate_operation(op, f"operations[{i}]")
         bound_site = self._actor_site(actor)
         if bound_site is not None:
             for op in ops:
@@ -214,11 +234,18 @@ class Store:
         for op in ops:
             ops_by_site.setdefault(op.site_id, []).append(op)
         for site_id, site_ops in ops_by_site.items():
+            # Only the batch's own seqs are looked up (0.9.0): before,
+            # every push loaded the site's whole seq index (a 1-op
+            # push against a 50,000-op site read all 50,000 rows).
             stored_seq: Dict[int, set] = {}
-            for seq, op_id in self.db.execute(
-                    "SELECT seq, op_id FROM ops WHERE site_id=?",
-                    (site_id,)):
-                stored_seq.setdefault(seq, set()).add(op_id)
+            seqs = sorted({op.seq for op in site_ops})
+            for i in range(0, len(seqs), 500):
+                chunk = seqs[i:i + 500]
+                marks = ",".join("?" for _ in chunk)
+                for seq, op_id in self.db.execute(
+                        f"SELECT seq, op_id FROM ops WHERE site_id=? "
+                        f"AND seq IN ({marks})", [site_id] + chunk):
+                    stored_seq.setdefault(seq, set()).add(op_id)
             for op in site_ops:
                 if existing_payload.get(op.op_id) == by_op_id[op.op_id]:
                     continue  # exact duplicate: idempotent re-push
@@ -290,24 +317,44 @@ class Store:
              1 if state.deleted else 0, state.digest(), time.time()))
 
     def ops_since(self, clock: Dict[str, int], limit: int = 10000) -> List[Operation]:
-        """Operations a peer with ``clock`` has not seen (delta-state sync)."""
-        # SQL-side causal filter: an op is unseen iff its per-site sequence
-        # exceeds the peer clock entry for its site (sites absent from the
-        # clock have seen nothing).
+        """Operations a peer with ``clock`` has not seen (delta-state sync).
+
+        Resource envelope (0.9.0): the clock is entry/value-capped by
+        name (a 5,000-site clock previously built an SQL expression
+        tree SQLite refused unnamed; a 10**30 entry overflowed the
+        SQLite INTEGER binding), and ``limit`` is bounded to
+        [1, MAX_LIST_LIMIT] (``limit=-1`` returned the whole log).
+        Conditions are queried in 100-site chunks so a full
+        1,024-site clock stays within SQLite expression limits.
+        """
+        validate_clock(clock)
+        check_int("limit", limit, 1, MAX_LIST_LIMIT)
         with self._lock:
-            if clock:
-                conds = " OR ".join("(site_id=? AND seq>?)" for _ in clock)
-                params = [v for kv in clock.items() for v in kv]
-                known = ",".join("?" for _ in clock)
-                sql = (f"SELECT payload FROM ops WHERE {conds} "
-                       f"OR site_id NOT IN ({known}) "
-                       f"ORDER BY received_at LIMIT ?")
-                rows = self.db.execute(sql, params + list(clock) + [limit]).fetchall()
-            else:
+            if not clock:
                 rows = self.db.execute(
-                    "SELECT payload FROM ops ORDER BY received_at LIMIT ?",
-                    (limit,)).fetchall()
-        return [Operation.from_dict(json.loads(r[0])) for r in rows]
+                    "SELECT payload FROM ops ORDER BY received_at, rowid "
+                    "LIMIT ?", (limit,)).fetchall()
+                return [Operation.from_dict(json.loads(r[0])) for r in rows]
+            items = list(clock.items())
+            found = []
+            for i in range(0, len(items), 100):
+                chunk = items[i:i + 100]
+                conds = " OR ".join("(site_id=? AND seq>?)"
+                                     for _ in chunk)
+                params = [v for kv in chunk for v in kv]
+                found.extend(self.db.execute(
+                    f"SELECT received_at, rowid, payload FROM ops "
+                    f"WHERE {conds} ORDER BY received_at, rowid LIMIT ?",
+                    params + [limit]).fetchall())
+            known = ",".join("?" for _ in clock)
+            found.extend(self.db.execute(
+                f"SELECT received_at, rowid, payload FROM ops "
+                f"WHERE site_id NOT IN ({known}) "
+                f"ORDER BY received_at, rowid LIMIT ?",
+                list(clock) + [limit]).fetchall())
+            found.sort(key=lambda r: (r[0], r[1]))
+        return [Operation.from_dict(json.loads(r[2]))
+                for r in found[:limit]]
 
     def seq_index(self) -> Dict[str, Dict[int, str]]:
         """site_id -> {seq: op_id} over the whole log (coverage checks)."""
@@ -326,6 +373,7 @@ class Store:
         return {s: m for s, m in rows}
 
     def get_record(self, record_id: str) -> Optional[Dict[str, Any]]:
+        check_id("record_id", record_id)
         with self._lock:
             row = self.db.execute(
                 "SELECT * FROM records WHERE record_id=?", (record_id,)).fetchone()
@@ -336,6 +384,8 @@ class Store:
                 "deleted": bool(row["deleted"]), "digest": row["digest"]}
 
     def list_records(self, limit: int = 100) -> List[Dict[str, Any]]:
+        # limit=-1 returned every record before 0.9.0.
+        check_int("limit", limit, 1, MAX_LIST_LIMIT)
         with self._lock:
             rows = self.db.execute(
                 "SELECT record_id, values_json, deleted, digest FROM records "
@@ -375,6 +425,7 @@ class Store:
             }
 
     def recent_sessions(self, limit: int = 20) -> List[Dict[str, Any]]:
+        check_int("limit", limit, 1, MAX_LIST_LIMIT)
         with self._lock:
             return [dict(r) for r in self.db.execute(
                 "SELECT * FROM sync_sessions ORDER BY id DESC LIMIT ?", (limit,))]

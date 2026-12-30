@@ -34,6 +34,12 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Optional
 from urllib.parse import urlparse, parse_qs
 
+from .limits import (MAX_BODY_BYTES, MAX_BUDGET_BYTES, MAX_CLOCK_ENTRIES,
+                     MAX_DEPS_ENTRIES, MAX_ID_CHARS, MAX_OPS_PER_BATCH,
+                     MAX_PLAN_BYTES, MAX_REEDIT_PROBS, MAX_SEEN_OP_IDS,
+                     MAX_SEQ, MAX_SITE_KIND_CHARS, MAX_SITE_NAME_CHARS,
+                     ResourceLimitError, check_id, check_int, check_number,
+                     check_text, short, validate_clock, validate_fields)
 from .model import Operation, RecordState
 from .scheduler import PendingOp, jaryan_schedule
 from .store import OpConflictError, OpIdentityError, Store
@@ -51,47 +57,25 @@ class MalformedOperation(ValueError):
 _REQUIRED_OP_FIELDS = ("op_id", "record_id", "site_id", "seq", "fields")
 _OP_FIELDS = frozenset(Operation.__dataclass_fields__)
 
-# Op-envelope bounds (0.8.0). A site's seq is its own op counter: even
-# 10,000 writes a day for a century stays far below 2**31 - 1, so the
-# bound refuses only absurd claims, never a real clinic's history.
-MAX_SEQ = 2 ** 31 - 1
-_MAX_FIELDS_DEPTH = 100
+# Op-envelope bounds (0.8.0; MAX_SEQ now shared from limits, 0.9.0).
+# A site's seq is its own op counter: even 10,000 writes a day for a
+# century stays far below 2**31 - 1, so the bound refuses only absurd
+# claims, never a real clinic's history.
 
 
 def _check_fields_envelope(value, where: str) -> None:
-    """Refuse non-finite / non-JSON values nested in fields (0.8.0).
+    """Refuse out-of-envelope ``fields`` (0.8.0; size caps 0.9.0).
 
-    Iterative walk (no recursion limit to trip): every leaf must be a
-    JSON scalar with finite floats, dict keys strings, nesting capped.
-    Before 0.8.0 a NaN nested in fields was accepted and stored, and
-    the canonical payload then held a bare NaN token that strict JSON
-    parsers reject (measured live on 0.7.0, docs/op-envelope.json).
+    Delegates to ``limits.validate_fields``: finite JSON scalars,
+    string keys, capped depth, and since 0.9.0 capped top-level
+    keys, node count and serialised size (a 2MB field value was
+    stored verbatim on 0.8.0). Refusals keep the MalformedOperation
+    name the wire door has used since 0.4.0.
     """
-    stack = [(value, 0)]
-    while stack:
-        node, depth = stack.pop()
-        if depth > _MAX_FIELDS_DEPTH:
-            raise MalformedOperation(
-                f"{where} nested deeper than {_MAX_FIELDS_DEPTH} levels")
-        if isinstance(node, dict):
-            for key, item in node.items():
-                if not isinstance(key, str):
-                    raise MalformedOperation(
-                        f"{where} keys must be strings, got {key!r}")
-                stack.append((item, depth + 1))
-        elif isinstance(node, (list, tuple)):
-            stack.extend((item, depth + 1) for item in node)
-        elif isinstance(node, float):
-            if not math.isfinite(node):
-                raise MalformedOperation(
-                    f"{where} must contain only finite numbers, "
-                    f"got {node!r}")
-        elif node is None or isinstance(node, (str, int, bool)):
-            pass
-        else:
-            raise MalformedOperation(
-                f"{where} contains a non-JSON value of type "
-                f"{type(node).__name__}")
+    try:
+        validate_fields(value, where)
+    except ResourceLimitError as e:
+        raise MalformedOperation(str(e)) from None
 
 
 def parse_operation(raw, index: int = 0) -> Operation:
@@ -120,44 +104,51 @@ def parse_operation(raw, index: int = 0) -> Operation:
         raise MalformedOperation(
             f"{where} missing required field(s): {', '.join(missing)}")
     for f in ("op_id", "record_id", "site_id"):
-        if not isinstance(raw[f], str) or not raw[f]:
-            raise MalformedOperation(f"{where}.{f} must be a non-empty string")
+        if not isinstance(raw[f], str) or not raw[f] \
+                or len(raw[f]) > MAX_ID_CHARS:
+            raise MalformedOperation(
+                f"{where}.{f} must be a non-empty string of at most "
+                f"{MAX_ID_CHARS} characters")
     if isinstance(raw["seq"], bool) or not isinstance(raw["seq"], int) \
             or not 1 <= raw["seq"] <= MAX_SEQ:
         raise MalformedOperation(
             f"{where}.seq must be an integer in [1, {MAX_SEQ}], "
-            f"got {raw['seq']!r}")
+            f"got {short(raw['seq'])}")
     if not isinstance(raw["fields"], dict):
         raise MalformedOperation(f"{where}.fields must be an object")
     _check_fields_envelope(raw["fields"], f"{where}.fields")
     if "deps" in raw:
-        if not isinstance(raw["deps"], dict):
+        if not isinstance(raw["deps"], dict) \
+                or len(raw["deps"]) > MAX_DEPS_ENTRIES:
             raise MalformedOperation(
-                f"{where}.deps must be an object of site_id -> integer seq")
+                f"{where}.deps must be an object of at most "
+                f"{MAX_DEPS_ENTRIES} site_id -> integer seq entries")
         for site, seen_seq in raw["deps"].items():
-            if not isinstance(site, str) or not site:
+            if not isinstance(site, str) or not site \
+                    or len(site) > MAX_ID_CHARS:
                 raise MalformedOperation(
-                    f"{where}.deps keys must be non-empty site_id strings")
+                    f"{where}.deps keys must be site_id strings of at "
+                    f"most {MAX_ID_CHARS} characters")
             if isinstance(seen_seq, bool) \
                     or not isinstance(seen_seq, int) \
                     or not 0 <= seen_seq <= MAX_SEQ:
                 raise MalformedOperation(
-                    f"{where}.deps[{site!r}] must be an integer in "
-                    f"[0, {MAX_SEQ}], got {seen_seq!r}")
+                    f"{where}.deps[{short(site)}] must be an integer in "
+                    f"[0, {MAX_SEQ}], got {short(seen_seq)}")
     if "priority" in raw and (isinstance(raw["priority"], bool)
                               or not isinstance(raw["priority"], int)
                               or not 1 <= raw["priority"] <= 10):
         raise MalformedOperation(
             f"{where}.priority must be an integer in [1, 10], "
-            f"got {raw['priority']!r}")
+            f"got {short(raw['priority'])}")
     if "created_at" in raw and (isinstance(raw["created_at"], bool)
                                 or not isinstance(raw["created_at"],
                                                   (int, float))
                                 or not math.isfinite(raw["created_at"])
-                                or raw["created_at"] < 0):
+                                or not 0 <= raw["created_at"] <= 2 ** 53):
         raise MalformedOperation(
-            f"{where}.created_at must be a finite number >= 0, "
-            f"got {raw['created_at']!r}")
+            f"{where}.created_at must be a finite number in "
+            f"[0, {2 ** 53}], got {short(raw['created_at'])}")
     if "deleted" in raw and not isinstance(raw["deleted"], bool):
         raise MalformedOperation(f"{where}.deleted must be a boolean")
     return Operation.from_dict(raw)
@@ -185,6 +176,31 @@ def plan_sync(store: Store, peer_clock: dict, budget_bytes: int,
     pending op of their record (the scheduler's stated proviso, which
     plan_sync previously did not honour), charged at merged wire cost.
     """
+    # Resource envelope (0.9.0): every plan input is capped by name
+    # before it reaches SQL or the scheduler. Before, a 10**30 clock
+    # entry overflowed the SQLite binding, a 5,000-site clock built
+    # an SQL expression tree SQLite refused, a string reedit_prob
+    # raised a bare TypeError, and 200,000 seen_op_ids were accepted
+    # (all unnamed, connection dropped over HTTP).
+    validate_clock(peer_clock, "clock")
+    check_int("budget_bytes", budget_bytes, 0, MAX_BUDGET_BYTES)
+    if seen_op_ids is not None and (
+            not isinstance(seen_op_ids, (list, tuple))
+            or len(seen_op_ids) > MAX_SEEN_OP_IDS):
+        raise ResourceLimitError(
+            f"seen_op_ids must be a list of at most {MAX_SEEN_OP_IDS} "
+            f"op_ids")
+    for oid in seen_op_ids or []:
+        check_id("seen_op_ids entry", oid)
+    if reedit_probs is not None:
+        if not isinstance(reedit_probs, dict) \
+                or len(reedit_probs) > MAX_REEDIT_PROBS:
+            raise ResourceLimitError(
+                f"reedit_probs must be an object of at most "
+                f"{MAX_REEDIT_PROBS} record entries")
+        for record_id, prob in reedit_probs.items():
+            check_id("reedit_probs key", record_id)
+            check_number(f"reedit_probs[{short(record_id)}]", prob, 0, 1)
     seen = set(seen_op_ids or [])
     pending = [op for op in store.ops_since(peer_clock)
                if op.op_id not in seen]
@@ -227,14 +243,18 @@ def plan_sync(store: Store, peer_clock: dict, budget_bytes: int,
                        deps=deps[op.op_id],
                        record_id=op.record_id,
                        stamp=RecordState._stamp(op)) for op in pending]
-    sched = jaryan_schedule(items, budget_bytes)
+    # One plan never selects more than MAX_PLAN_BYTES, however large
+    # the declared budget: the response itself is bounded, and the
+    # remainder is deferred to the next session (declared, 0.9.0).
+    sched = jaryan_schedule(items, min(budget_bytes, MAX_PLAN_BYTES))
     selected_ids = set(sched.selected)
     compacted_ids = [oid for sid in sched.selected
                      for oid in compacted_of.get(sid, [])]
     selected = [(merged[i] if i in merged else by_id[i]).to_dict()
                 for i in sched.selected]
+    compacted_set = set(compacted_ids)
     deferred = [i for i in by_id
-                if i not in selected_ids and i not in set(compacted_ids)]
+                if i not in selected_ids and i not in compacted_set]
     # Contiguous coverage per site over the hub's whole op log.
     covered_ids = selected_ids | set(compacted_ids) | seen
     seq_index = store.seq_index()
@@ -334,16 +354,43 @@ def make_handler(store: Store):
             return who
 
         def _body(self):
-            n = max(0, int(self.headers.get("Content-Length", 0)))
+            # Resource envelope (0.9.0): refuse an oversized declared
+            # body by name *before* reading it. Before, Content-Length
+            # was trusted unbounded: a declared 100MB body blocked the
+            # handler thread with no response, and a 5MB field value
+            # was stored verbatim. Chunked encoding is refused by
+            # name rather than silently unread.
+            if self.headers.get("Transfer-Encoding"):
+                raise ResourceLimitError(
+                    "Transfer-Encoding chunked bodies are not accepted; "
+                    "send Content-Length")
+            raw_len = self.headers.get("Content-Length", 0)
+            try:
+                n = int(raw_len)
+            except (TypeError, ValueError):
+                raise ResourceLimitError(
+                    f"Content-Length must be an integer, "
+                    f"got {short(raw_len)}") from None
+            if n < 0 or n > MAX_BODY_BYTES:
+                raise ResourceLimitError(
+                    f"Content-Length {n} exceeds the {MAX_BODY_BYTES}-"
+                    f"byte request body limit")
             return json.loads(self.rfile.read(n) or b"{}")
 
         def _body_or_400(self):
             """Parsed JSON object body, or None after sending a named 400."""
             try:
                 b = self._body()
+            except ResourceLimitError as e:
+                # The unread body must not be parsed as the next
+                # request on a keep-alive connection.
+                self.close_connection = True
+                self._send(400, {"error": "ResourceLimitError",
+                                 "detail": str(e)})
+                return None
             except (ValueError, UnicodeDecodeError, RecursionError) as e:
                 self._send(400, {"error": "MalformedRequest",
-                                 "detail": f"request body is not valid JSON: {e}"})
+                                 "detail": "request body is not valid JSON"})
                 return None
             if not isinstance(b, dict):
                 self._send(400, {"error": "MalformedRequest",
@@ -369,7 +416,12 @@ def make_handler(store: Store):
                 return
             if path.startswith("/records/"):
                 if self._auth():
-                    rec = store.get_record(path.split("/", 2)[2])
+                    try:
+                        rec = store.get_record(path.split("/", 2)[2])
+                    except ResourceLimitError as e:
+                        return self._send(400, {
+                            "error": "ResourceLimitError",
+                            "detail": str(e)})
                     return self._send(200 if rec else 404,
                                       rec or {"error": "not found"})
                 return
@@ -383,13 +435,24 @@ def make_handler(store: Store):
                 b = self._body_or_400()
                 if b is None:
                     return
-                if not isinstance(b.get("site_id"), str) or not b["site_id"]:
+                try:
+                    unknown = sorted(set(b) - {"site_id", "name", "kind"})
+                    if unknown:
+                        raise ResourceLimitError(
+                            f"unknown field(s): {', '.join(unknown)}")
+                    check_id("site_id", b.get("site_id"))
+                    check_text("name", b.get("name", b["site_id"]),
+                               MAX_SITE_NAME_CHARS)
+                    check_text("kind", b.get("kind", "clinic"),
+                               MAX_SITE_KIND_CHARS)
+                except ResourceLimitError as e:
                     return self._send(400, {
-                        "error": "MalformedRequest",
-                        "detail": "site_id must be a non-empty string"})
-                token = store.add_site(b["site_id"], b.get("name", b["site_id"]),
+                        "error": "ResourceLimitError", "detail": str(e)})
+                token = store.add_site(b["site_id"],
+                                       b.get("name", b["site_id"]),
                                        b.get("kind", "clinic"))
-                return self._send(201, {"site_id": b["site_id"], "token": token})
+                return self._send(201, {"site_id": b["site_id"],
+                                        "token": token})
             if path == "/ops":
                 who = self._auth()
                 if not who:
@@ -397,11 +460,19 @@ def make_handler(store: Store):
                 b = self._body_or_400()
                 if b is None:
                     return
-                raw_ops = b.get("operations", [])
-                if not isinstance(raw_ops, list):
+                unknown = sorted(set(b) - {"operations"})
+                if unknown:
                     return self._send(400, {
-                        "error": "MalformedOperation",
-                        "detail": "operations must be a list"})
+                        "error": "ResourceLimitError",
+                        "detail": f"unknown field(s): "
+                                  f"{', '.join(unknown)}"})
+                raw_ops = b.get("operations", [])
+                if not isinstance(raw_ops, list) \
+                        or len(raw_ops) > MAX_OPS_PER_BATCH:
+                    return self._send(400, {
+                        "error": "ResourceLimitError",
+                        "detail": f"operations must be a list of at most "
+                                  f"{MAX_OPS_PER_BATCH} ops"})
                 try:
                     ops = [parse_operation(o, i)
                            for i, o in enumerate(raw_ops)]
@@ -414,6 +485,9 @@ def make_handler(store: Store):
                     # own ops, admin is identity-exempt, nobody is
                     # conflict-exempt. Refusals write nothing.
                     result = store.apply_ops(ops, actor=who)
+                except ResourceLimitError as e:
+                    return self._send(400, {"error": "ResourceLimitError",
+                                            "detail": str(e)})
                 except OpIdentityError as e:
                     store.audit(who["site_id"], "ops.push_refused",
                                 f"OpIdentityError: {e}")
@@ -433,12 +507,34 @@ def make_handler(store: Store):
                 b = self._body_or_400()
                 if b is None:
                     return
-                plan = plan_sync(store, b.get("clock", {}),
-                                 int(b["budget_bytes"]), b.get("reedit_probs"),
-                                 seen_op_ids=b.get("seen_op_ids"))
+                try:
+                    # Resource envelope (0.9.0): a missing, string,
+                    # negative or 10**30 budget_bytes, an oversized
+                    # clock / seen list, or a non-numeric reedit_prob
+                    # is refused by name with zero writes (no session
+                    # logged). Before, each dropped the connection
+                    # unnamed or was silently accepted.
+                    unknown = sorted(set(b) - {"clock", "budget_bytes",
+                                               "reedit_probs",
+                                               "seen_op_ids"})
+                    if unknown:
+                        raise ResourceLimitError(
+                            f"unknown field(s): {', '.join(unknown)}")
+                    if "budget_bytes" not in b:
+                        raise ResourceLimitError(
+                            "budget_bytes is required")
+                    plan = plan_sync(store, b.get("clock", {}),
+                                     b["budget_bytes"],
+                                     b.get("reedit_probs"),
+                                     seen_op_ids=b.get("seen_op_ids"))
+                except ResourceLimitError as e:
+                    return self._send(400, {
+                        "error": "ResourceLimitError", "detail": str(e)})
                 store.log_session(who["site_id"], plan["budget_bytes"],
-                                  plan["sent_bytes"], len(plan["operations"]),
-                                  plan["deferred_count"], plan["value_delivered"])
+                                  plan["sent_bytes"],
+                                  len(plan["operations"]),
+                                  plan["deferred_count"],
+                                  plan["value_delivered"])
                 return self._send(200, plan)
             return self._send(404, {"error": "not found"})
 

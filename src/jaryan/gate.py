@@ -22,6 +22,8 @@ from __future__ import annotations
 
 import math
 
+from .limits import (MAX_BUDGET_BYTES, MAX_COST_BYTES, MAX_DEPS_PER_OP,
+                     MAX_GATE_OPS, MAX_ID_CHARS, check_number)
 from .scheduler import PendingOp, jaryan_schedule, op_value
 
 
@@ -50,7 +52,8 @@ def parse_scenario(body, label="scenario"):
     if unknown:
         raise GateRefusal(f"{label}: unknown keys {sorted(unknown)}")
     budget = body.get("budget_bytes")
-    if isinstance(budget, bool) or not isinstance(budget, int) or budget <= 0:
+    if isinstance(budget, bool) or not isinstance(budget, int) \
+            or not 1 <= budget <= MAX_BUDGET_BYTES:
         raise GateRefusal(f"{label}.budget_bytes must be a positive int, "
                           f"got {budget!r}")
     config = body.get("config") or {}
@@ -73,8 +76,11 @@ def parse_scenario(body, label="scenario"):
                                   f"got {config[key]!r}")
             kwargs[key] = config[key]
     raw_ops = body.get("ops")
-    if not isinstance(raw_ops, list) or not raw_ops:
-        raise GateRefusal(f"{label}.ops must be a non-empty list")
+    if not isinstance(raw_ops, list) or not raw_ops \
+            or len(raw_ops) > MAX_GATE_OPS:
+        raise GateRefusal(
+            f"{label}.ops must be a non-empty list of at most "
+            f"{MAX_GATE_OPS} ops")
     ops, seen = [], set()
     for i, raw in enumerate(raw_ops):
         where = f"{label}.ops[{i}]"
@@ -84,23 +90,28 @@ def parse_scenario(body, label="scenario"):
         if unknown:
             raise GateRefusal(f"{where}: unknown keys {sorted(unknown)}")
         op_id, site_id = raw.get("op_id"), raw.get("site_id")
-        if not isinstance(op_id, str) or not op_id:
+        if not isinstance(op_id, str) or not op_id \
+                or len(op_id) > MAX_ID_CHARS:
             raise GateRefusal(f"{where}.op_id must be a non-empty string")
         if op_id in seen:
             raise GateRefusal(f"{where}.op_id {op_id!r} is duplicated")
         seen.add(op_id)
-        if not isinstance(site_id, str) or not site_id:
+        if not isinstance(site_id, str) or not site_id \
+                or len(site_id) > MAX_ID_CHARS:
             raise GateRefusal(f"{where}.site_id must be a non-empty string")
         cost = raw.get("cost")
-        if isinstance(cost, bool) or not isinstance(cost, int) or cost <= 0:
+        if isinstance(cost, bool) or not isinstance(cost, int) \
+                or not 1 <= cost <= MAX_COST_BYTES:
             raise GateRefusal(f"{where}.cost must be a positive int, "
                               f"got {cost!r}")
         deps = raw.get("deps") or []
-        if not isinstance(deps, list) or not all(
-                isinstance(d, str) for d in deps):
+        if not isinstance(deps, list) or len(deps) > MAX_DEPS_PER_OP \
+                or not all(isinstance(d, str)
+                           and 0 < len(d) <= MAX_ID_CHARS for d in deps):
             raise GateRefusal(f"{where}.deps must be a list of op_id strings")
         record_id = raw.get("record_id")
-        if record_id is not None and not isinstance(record_id, str):
+        if record_id is not None and (not isinstance(record_id, str)
+                                      or len(record_id) > MAX_ID_CHARS):
             raise GateRefusal(f"{where}.record_id must be a string or null")
         ops.append(PendingOp(
             op_id=op_id, site_id=site_id, cost=cost,
@@ -160,6 +171,14 @@ def compare_scenarios(baseline_body, candidate_body, *,
                       max_worst_site_drop_pp: float = 2.0,
                       max_high_priority_drop_pp: float = 2.0) -> dict:
     """Compare candidate against baseline; return metrics + violations."""
+    for name, value in (("max_value_drop_pct", max_value_drop_pct),
+                        ("max_worst_site_drop_pp", max_worst_site_drop_pp),
+                        ("max_high_priority_drop_pp",
+                         max_high_priority_drop_pp)):
+        try:
+            check_number(name, value, 0, 100)
+        except ValueError as e:
+            raise GateRefusal(str(e)) from None
     base = schedule_metrics(baseline_body, "baseline")
     cand = schedule_metrics(candidate_body, "candidate")
     violations = []

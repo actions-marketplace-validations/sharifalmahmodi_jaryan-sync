@@ -1,0 +1,289 @@
+{
+  "legacy_0_8_0": {
+    "knapsack_2ops_budget_2m": "1.355s, RSS ~191MB",
+    "chain_5000": "5.935s, RSS to 588MB; reversed: RecursionError",
+    "duplicate_op_ids_selected": [],
+    "priority_inf_total_value": "inf",
+    "apply_delta_200k_copies_bytes": 102400000,
+    "encode_delta_60kb_differ_s": 6.502,
+    "http_declared_100mb_body": "no response after 2.0s (handler blocked)",
+    "http_batch_20000_ops": "200 accepted=20000 in 1.572s",
+    "http_2mb_field_1mb_op_id_100k_deps": "accepted, stored verbatim",
+    "http_2mb_site_name": "201, stored verbatim",
+    "plan_missing_string_1e30_budget": "connection dropped, no response",
+    "plan_negative_budget": "200, silently accepted",
+    "plan_clock_1e30": "connection dropped (SQLite OverflowError)",
+    "plan_clock_5000_sites": "SQLite OperationalError, unnamed",
+    "list_records_neg1_rows": "300/300",
+    "ops_since_limit_neg1_rows": "300/300",
+    "train_20rows_20000_epochs_s": 1.056,
+    "control_sha256": "0d7604feed70f3b972259bd9c6e000c582a543602e46607a52577fd2dd5fb6dd"
+  },
+  "boundary_chain_1999": {
+    "selected": 1999,
+    "seconds": 0.541
+  },
+  "boundary_knapsack_4m_cells": {
+    "selected": 99,
+    "seconds": 1.329
+  },
+  "B1": true,
+  "encode_60kb_differ": {
+    "seconds": 0.021,
+    "instructions": 1,
+    "roundtrip": true
+  },
+  "boundary_delta_1mib": {
+    "seconds": 0.017,
+    "roundtrip": true
+  },
+  "B2": true,
+  "declared_100mb_body": {
+    "seconds": 0.0,
+    "status_400": true,
+    "named": true
+  },
+  "http_refusals": [
+    {
+      "label": "batch 10001",
+      "status": 400,
+      "named": true,
+      "detail": "operations must be a list of at most 10000 ops"
+    },
+    {
+      "label": "300KB field",
+      "status": 400,
+      "named": true,
+      "detail": "operations[0].fields serialises to 300011 bytes, over the 262144-byte limit"
+    },
+    {
+      "label": "200-char op_id",
+      "status": 400,
+      "named": true,
+      "detail": "operations[0].op_id must be a non-empty string of at most 128 characters"
+    },
+    {
+      "label": "deps 2000",
+      "status": 400,
+      "named": true,
+      "detail": "operations[0].deps must be an object of at most 1024 site_id -> integer seq entries"
+    },
+    {
+      "label": "201-char site name",
+      "status": 400,
+      "named": true,
+      "detail": "name must be a string of at most 200 characters"
+    },
+    {
+      "label": "plan missing budget",
+      "status": 400,
+      "named": true,
+      "detail": "budget_bytes is required"
+    },
+    {
+      "label": "plan string budget",
+      "status": 400,
+      "named": true,
+      "detail": "budget_bytes must be an integer in [0, 2147483647], got 'lots'"
+    },
+    {
+      "label": "plan negative budget",
+      "status": 400,
+      "named": true,
+      "detail": "budget_bytes must be an integer in [0, 2147483647], got -5"
+    },
+    {
+      "label": "plan budget 1e30",
+      "status": 400,
+      "named": true,
+      "detail": "budget_bytes must be an integer in [0, 2147483647], got 1000000000000000000000000000000"
+    },
+    {
+      "label": "plan clock 1e30",
+      "status": 400,
+      "named": true,
+      "detail": "clock['clinic-a'] must be an integer in [0, 2147483647], got 1000000000000000000000000000000"
+    },
+    {
+      "label": "plan clock 5000 sites",
+      "status": 400,
+      "named": true,
+      "detail": "clock must be an object of at most 1024 site entries"
+    },
+    {
+      "label": "plan seen 10001",
+      "status": 400,
+      "named": true,
+      "detail": "seen_op_ids must be a list of at most 10000 op_ids"
+    },
+    {
+      "label": "plan reedit string",
+      "status": 400,
+      "named": true,
+      "detail": "reedit_probs['r1'] must be a finite number in [0, 1], got 'hot'"
+    }
+  ],
+  "http_zero_writes": true,
+  "boundary_body_exactly_1mib_status": 200,
+  "B3": true,
+  "client_clock_untouched": true,
+  "cli_loadtest_exit": 3,
+  "cli_demo_exit": 3,
+  "boundary_limit": 300,
+  "boundary_train_epochs_10000": {
+    "seconds": 2.58,
+    "weights": 11
+  },
+  "boundary_op": {
+    "op_id_chars": 128,
+    "deps_entries": 1024
+  },
+  "boundary_clock_1024_deferred": 300,
+  "boundary_batch_10000": {
+    "accepted": 10000,
+    "seconds": 0.789
+  },
+  "B4": true,
+  "control": {
+    "sha256": "0d7604feed70f3b972259bd9c6e000c582a543602e46607a52577fd2dd5fb6dd",
+    "bytes": 1926,
+    "plan_sent_bytes": 500,
+    "plan_value": 8.797,
+    "sched_selected": [
+      "p0",
+      "p1",
+      "p2",
+      "p3",
+      "p4",
+      "p5",
+      "p6"
+    ],
+    "sched_cost": 1477
+  },
+  "refusals": [
+    {
+      "label": "knapsack budget 2M/2ops",
+      "seconds": 0.0001,
+      "error": "ResourceLimitError",
+      "named": true
+    },
+    {
+      "label": "chain 5000",
+      "seconds": 0.1821,
+      "error": "ResourceLimitError",
+      "named": true
+    },
+    {
+      "label": "chain 3000 reversed",
+      "seconds": 0.1146,
+      "error": "ResourceLimitError",
+      "named": true
+    },
+    {
+      "label": "duplicate op_ids",
+      "seconds": 0.0001,
+      "error": "ResourceLimitError",
+      "named": true
+    },
+    {
+      "label": "priority inf",
+      "seconds": 0.0,
+      "error": "ResourceLimitError",
+      "named": true
+    },
+    {
+      "label": "tau 0",
+      "seconds": 0.0,
+      "error": "ResourceLimitError",
+      "named": true
+    },
+    {
+      "label": "apply_delta 200k copies",
+      "seconds": 0.0,
+      "error": "ResourceLimitError",
+      "named": true
+    },
+    {
+      "label": "apply_delta 100001 instructions",
+      "seconds": 0.0,
+      "error": "ResourceLimitError",
+      "named": true
+    },
+    {
+      "label": "encode block_size=0",
+      "seconds": 0.0,
+      "error": "ResourceLimitError",
+      "named": true
+    },
+    {
+      "label": "encode payload over 1MiB",
+      "seconds": 0.0,
+      "error": "ResourceLimitError",
+      "named": true
+    },
+    {
+      "label": "list_records(-1)",
+      "seconds": 0.0,
+      "error": "ResourceLimitError",
+      "named": true
+    },
+    {
+      "label": "ops_since limit=-1",
+      "seconds": 0.0,
+      "error": "ResourceLimitError",
+      "named": true
+    },
+    {
+      "label": "recent_sessions(-1)",
+      "seconds": 0.0,
+      "error": "ResourceLimitError",
+      "named": true
+    },
+    {
+      "label": "apply batch over cap",
+      "seconds": 0.0664,
+      "error": "ResourceLimitError",
+      "named": true
+    },
+    {
+      "label": "train 20x20000 epochs",
+      "seconds": 0.0,
+      "error": "ResourceLimitError",
+      "named": true
+    },
+    {
+      "label": "train empty X",
+      "seconds": 0.0,
+      "error": "ResourceLimitError",
+      "named": true
+    },
+    {
+      "label": "featurise size 1e400",
+      "seconds": 0.0,
+      "error": "ResourceLimitError",
+      "named": true
+    },
+    {
+      "label": "client write 2MB fields",
+      "seconds": 0.007,
+      "error": "ResourceLimitError",
+      "named": true
+    },
+    {
+      "label": "gate ops over cap",
+      "seconds": 0.0052,
+      "error": "GateRefusal",
+      "named": true
+    }
+  ],
+  "slowest_refusal_s": 0.1821,
+  "B5": true,
+  "bars": {
+    "B1": true,
+    "B2": true,
+    "B3": true,
+    "B4": true,
+    "B5": true
+  },
+  "verdict": true
+}

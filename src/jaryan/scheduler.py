@@ -58,6 +58,11 @@ import math
 from dataclasses import dataclass, field
 from typing import Dict, List, Optional, Sequence, Set
 
+from .limits import (MAX_BUDGET_BYTES, MAX_CLOSURE_ENTRIES, MAX_COST_BYTES,
+                     MAX_DEPS_PER_OP, MAX_KNAPSACK_CELLS, MAX_KNAPSACK_ITEMS,
+                     MAX_PENDING_OPS, ResourceLimitError, check_id,
+                     check_int, check_number)
+
 
 @dataclass
 class PendingOp:
@@ -83,7 +88,8 @@ class Schedule:
 
 def op_value(op: PendingOp, tau: float = 86400.0,
              use_staleness: bool = True, use_reedit: bool = True) -> float:
-    v = float(op.priority)
+    check_number("tau", tau, 1e-9, 1e12)
+    v = check_number("priority", op.priority, 0, 10)
     if use_staleness:
         v *= math.exp(-op.age_seconds / tau)
     if use_reedit:
@@ -91,17 +97,92 @@ def op_value(op: PendingOp, tau: float = 86400.0,
     return v
 
 
-def _closure(op_id: str, by_id: Dict[str, PendingOp],
-             delivered: Set[str], memo: Dict[str, Set[str]]) -> Set[str]:
-    if op_id in memo:
-        return memo[op_id]
-    memo[op_id] = set()  # cycle guard; dependency graphs are DAGs in practice
-    acc = {op_id}
-    for dep in by_id[op_id].deps:
-        if dep not in delivered and dep in by_id:
-            acc |= _closure(dep, by_id, delivered, memo)
-    memo[op_id] = acc
-    return acc
+def _validate_ops(ops: Sequence[PendingOp], budget: int) -> List[PendingOp]:
+    """Resource envelope for one scheduling call (0.9.0).
+
+    Before 0.9.0 duplicate op_ids silently collapsed (the later op
+    overwrote the earlier in ``by_id``), ``priority=inf`` produced an
+    infinite total value, ``tau=0`` raised a bare ZeroDivisionError,
+    and a deep dependency chain materialised O(n^2) closure sets
+    (5,000-op chain: 5.935s, RSS to 588MB; reversed order: bare
+    RecursionError). Refusals name the field, before allocation.
+    """
+    check_int("budget", budget, 0, MAX_BUDGET_BYTES)
+    if not isinstance(ops, (list, tuple)) or len(ops) > MAX_PENDING_OPS:
+        raise ResourceLimitError(
+            f"ops must be a list of at most {MAX_PENDING_OPS} pending ops")
+    seen = set()
+    for i, o in enumerate(ops):
+        where = f"ops[{i}]"
+        check_id(f"{where}.op_id", o.op_id)
+        if o.op_id in seen:
+            raise ResourceLimitError(
+                f"{where}.op_id {o.op_id!r} is duplicated")
+        seen.add(o.op_id)
+        check_id(f"{where}.site_id", o.site_id)
+        check_int(f"{where}.cost", o.cost, 0, MAX_COST_BYTES)
+        check_number(f"{where}.priority", o.priority, 0, 10)
+        check_number(f"{where}.age_seconds", o.age_seconds, 0, 1e12)
+        check_number(f"{where}.reedit_prob", o.reedit_prob, 0, 1)
+        if not isinstance(o.deps, (set, frozenset, list, tuple)) \
+                or len(o.deps) > MAX_DEPS_PER_OP:
+            raise ResourceLimitError(
+                f"{where}.deps must hold at most {MAX_DEPS_PER_OP} op_ids")
+        for dep in o.deps:
+            check_id(f"{where}.deps entry", dep)
+        o.deps = set(o.deps)
+        if o.record_id is not None:
+            check_id(f"{where}.record_id", o.record_id)
+    return list(ops)
+
+
+def _closures(by_id: Dict[str, PendingOp], delivered: Set[str],
+              use_closure: bool) -> Dict[str, Set[str]]:
+    """Causal closures, iterative (0.9.0) with a total-entries cap.
+
+    Same sets the recursive version built (including its cycle
+    semantics: a back-edge into a node still being computed
+    contributes nothing), but a deep chain no longer trips the
+    recursion limit, and the sum of closure sizes is capped so a
+    chain-shaped graph is refused by name (``deps``) instead of
+    allocating O(n^2) set entries.
+    """
+    if not use_closure:
+        return {oid: {oid} for oid in by_id}
+    memo: Dict[str, Set[str]] = {}
+    entries = 0
+    for root in by_id:
+        if root in memo:
+            continue
+        visiting = set()
+        stack = [(root, False)]
+        while stack:
+            oid, expanded = stack.pop()
+            if oid in memo:
+                continue
+            if not expanded:
+                if oid in visiting:
+                    continue
+                visiting.add(oid)
+                stack.append((oid, True))
+                for dep in by_id[oid].deps:
+                    if dep not in delivered and dep in by_id \
+                            and dep not in memo:
+                        stack.append((dep, False))
+            else:
+                acc = {oid}
+                for dep in by_id[oid].deps:
+                    if dep not in delivered and dep in memo:
+                        acc |= memo[dep]
+                memo[oid] = acc
+                entries += len(acc)
+                if entries > MAX_CLOSURE_ENTRIES:
+                    raise ResourceLimitError(
+                        f"deps causal closures exceed "
+                        f"{MAX_CLOSURE_ENTRIES} total entries; split the "
+                        f"pending set or deliver dependencies first")
+                visiting.discard(oid)
+    return memo
 
 
 def jaryan_schedule(ops: Sequence[PendingOp], budget: int,
@@ -110,6 +191,12 @@ def jaryan_schedule(ops: Sequence[PendingOp], budget: int,
          use_staleness: bool = True, use_reedit: bool = True,
          use_fairness: bool = True, use_closure: bool = True,
          use_compaction: bool = True) -> Schedule:
+    ops = _validate_ops(ops, budget)
+    check_number("tau", tau, 1e-9, 1e12)
+    check_number("floor_share", floor_share, 0, 1)
+    if delivered is not None and len(delivered) > MAX_PENDING_OPS * 5:
+        raise ResourceLimitError(
+            f"delivered must hold at most {MAX_PENDING_OPS * 5} op_ids")
     delivered = set(delivered or set())
     ops = [o for o in ops if o.op_id not in delivered]
     if use_compaction:
@@ -145,9 +232,7 @@ def jaryan_schedule(ops: Sequence[PendingOp], budget: int,
     by_id = {o.op_id: o for o in ops}
     values = {oid: op_value(o, tau, use_staleness, use_reedit)
               for oid, o in by_id.items()}
-    memo: Dict[str, Set[str]] = {}
-    closures = {oid: (_closure(oid, by_id, delivered, memo)
-                      if use_closure else {oid}) for oid in by_id}
+    closures = _closures(by_id, delivered, use_closure)
 
     selected: Set[str] = set()
     spent = 0
@@ -264,6 +349,7 @@ def greedy_density(ops: Sequence[PendingOp], budget: int, **kw) -> Schedule:
 
 
 def _simple(ops, budget, key, reverse):
+    ops = _validate_ops(ops, budget)
     ordered = sorted(ops, key=key, reverse=reverse)
     selected, spent = [], 0
     chosen = set()
@@ -287,8 +373,23 @@ def _simple(ops, budget, key, reverse):
 
 
 def exact_knapsack(ops: Sequence[PendingOp], budget: int) -> Schedule:
-    """Exact DP optimum ignoring closure/fairness - small-n verification."""
-    items = list(ops)
+    """Exact DP optimum ignoring closure/fairness - small-n verification.
+
+    Resource envelope (0.9.0): the DP table is (items+1) x (budget+1)
+    cells, so a two-op call with budget=2,000,000 allocated ~191MB
+    before 0.9.0. Items and total cells are capped by name; this is
+    a verification oracle, not the production path.
+    """
+    items = _validate_ops(ops, budget)
+    if len(items) > MAX_KNAPSACK_ITEMS:
+        raise ResourceLimitError(
+            f"ops must hold at most {MAX_KNAPSACK_ITEMS} items for "
+            f"exact_knapsack, got {len(items)}")
+    cells = (len(items) + 1) * (budget + 1)
+    if cells > MAX_KNAPSACK_CELLS:
+        raise ResourceLimitError(
+            f"budget {budget} with {len(items)} ops needs {cells} DP "
+            f"cells, over the {MAX_KNAPSACK_CELLS}-cell limit")
     n = len(items)
     dp = [[0.0] * (budget + 1) for _ in range(n + 1)]
     for i, o in enumerate(items, 1):

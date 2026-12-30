@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import random
 import statistics
 import sys
@@ -11,6 +12,9 @@ import time
 import urllib.request
 
 from .client import JaryanClient
+from .limits import (MAX_BUDGET_BYTES, MAX_LOADTEST_OPS_PER_SITE,
+                     MAX_LOADTEST_SITES, MAX_LOADTEST_TOTAL_OPS,
+                     MAX_SCENARIO_BYTES, ResourceLimitError, check_int)
 from .gate import GateRefusal, compare_scenarios
 from .model import Operation
 from .server import serve
@@ -37,6 +41,11 @@ def cmd_serve(args):
 
 def cmd_demo(args):
     """End-to-end field story: two clinics offline, one short link window."""
+    try:
+        check_int("budget", args.budget, 0, MAX_BUDGET_BYTES)
+    except ResourceLimitError as exc:
+        print(f"demo refused: {exc}", file=sys.stderr)
+        return 3
     store = Store(":memory:")
     admin = store.add_admin_token()
     httpd = serve(store, "127.0.0.1", 0)
@@ -67,6 +76,21 @@ def cmd_demo(args):
 
 
 def cmd_loadtest(args):
+    # Resource envelope (0.9.0): a tiny argv must not launch an
+    # unbounded load test; refusals exit 3 naming the flag.
+    try:
+        check_int("sites", args.sites, 1, MAX_LOADTEST_SITES)
+        check_int("ops_per_site", args.ops_per_site, 1,
+                  MAX_LOADTEST_OPS_PER_SITE)
+        check_int("budget", args.budget, 0, MAX_BUDGET_BYTES)
+        if args.sites * args.ops_per_site > MAX_LOADTEST_TOTAL_OPS:
+            raise ResourceLimitError(
+                f"sites x ops_per_site = "
+                f"{args.sites * args.ops_per_site} exceeds the "
+                f"{MAX_LOADTEST_TOTAL_OPS} total-ops limit")
+    except ResourceLimitError as exc:
+        print(f"loadtest refused: {exc}", file=sys.stderr)
+        return 3
     store = Store(":memory:")
     store.add_admin_token()
     httpd = serve(store, "127.0.0.1", 0)
@@ -102,6 +126,11 @@ def cmd_loadtest(args):
 def cmd_gate(args):
     """CI gate: exit 1 naming violations, 0 pass, 3 refusal by name."""
     try:
+        for path in (args.baseline, args.candidate):
+            if os.path.getsize(path) > MAX_SCENARIO_BYTES:
+                raise GateRefusal(
+                    f"{path} exceeds the {MAX_SCENARIO_BYTES}-byte "
+                    f"scenario limit")
         with open(args.baseline, encoding="utf-8") as fh:
             baseline = json.load(fh)
         with open(args.candidate, encoding="utf-8") as fh:
