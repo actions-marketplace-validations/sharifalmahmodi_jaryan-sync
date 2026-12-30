@@ -11,8 +11,9 @@ import os
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "src"))
 
 from jaryan.client import JaryanClient
-from jaryan.delta import (DeltaBaseMismatch, DeltaCorrupt, apply_delta,
-                          encode_delta, is_cosmetic_edit)
+from jaryan.delta import (Delta, DeltaBaseMismatch, DeltaCorrupt,
+                          apply_delta, encode_delta, is_cosmetic_edit)
+from jaryan.limits import ResourceLimitError
 from jaryan.hotness import auc, featurise, train_logistic
 from jaryan.model import Operation, materialise
 from jaryan.scheduler import PendingOp, exact_knapsack, jaryan_schedule
@@ -637,6 +638,147 @@ class TestOpEnvelope(unittest.TestCase):
             self.assertEqual(store.get_record("rec-1")["values"], {"v": 1})
         finally:
             httpd.shutdown()
+
+
+class TestResourceEnvelope(unittest.TestCase):
+    """0.9.0: small requests cannot allocate/compute unboundedly."""
+
+    def test_scheduler_amplification_refused_by_name(self):
+        with self.assertRaisesRegex(ResourceLimitError, "budget"):
+            exact_knapsack([PendingOp("a", "s", 10),
+                            PendingOp("b", "s", 20)], 2_000_000)
+        chain = [PendingOp(f"o{i}", "s", 10,
+                           deps={f"o{i-1}"} if i else set(),
+                           record_id=f"r{i}")
+                 for i in reversed(range(3000))]
+        with self.assertRaisesRegex(ResourceLimitError, "deps"):
+            jaryan_schedule(chain, 10 ** 9)  # was RecursionError
+        with self.assertRaisesRegex(ResourceLimitError, "duplicated"):
+            jaryan_schedule([PendingOp("a", "s", 10),
+                             PendingOp("a", "s", 999)], 100)
+        with self.assertRaisesRegex(ResourceLimitError, "priority"):
+            jaryan_schedule([PendingOp("a", "s", 10,
+                                       priority=float("inf"))], 100)
+        # Boundary: 1,999-op chain (~2M closure entries) accepted.
+        ok = [PendingOp(f"o{i}", "s", 10, deps={f"o{i-1}"} if i else set(),
+                        record_id=f"r{i}") for i in range(1999)]
+        self.assertEqual(len(jaryan_schedule(ok, 10 ** 9).selected), 1999)
+
+    def test_delta_amplification_refused_before_allocation(self):
+        big = Delta([("copy", 0)] * 200_000, block_size=512, base_len=512,
+                    new_len=200_000 * 512)
+        with self.assertRaisesRegex(ResourceLimitError, "new_len"):
+            apply_delta(b"x" * 512, big)
+        with self.assertRaisesRegex(ResourceLimitError, "block_size"):
+            encode_delta(b"aaaa", b"bbbb", block_size=0)
+        # Differing payload no longer rescans a hash per byte offset;
+        # instructions and round-trip are unchanged.
+        d = encode_delta(b"a" * 60_000, b"b" * 60_000)
+        self.assertEqual(apply_delta(b"a" * 60_000, d), b"b" * 60_000)
+
+    def test_store_limits_and_batch_cap(self):
+        store = Store(":memory:")
+        store.apply_ops([Operation.new("r1", "site-a", 1, {"v": 1})])
+        for fn in (lambda: store.list_records(-1),
+                   lambda: store.ops_since({}, limit=-1),
+                   lambda: store.recent_sessions(-1)):
+            with self.assertRaisesRegex(ResourceLimitError, "limit"):
+                fn()
+        self.assertEqual(len(store.list_records(10_000)), 1)
+        with self.assertRaisesRegex(ResourceLimitError, "operations"):
+            store.apply_ops([Operation.new(f"x{i}", "site-a", 100 + i,
+                                           {"v": i})
+                             for i in range(10_001)])
+        self.assertEqual(store.metrics()["operations"], 1)  # zero writes
+
+    def test_op_size_caps_and_boundary(self):
+        with self.assertRaisesRegex(Exception, "fields"):
+            parse_operation({"op_id": "o1", "record_id": "r1",
+                             "site_id": "s1", "seq": 1,
+                             "fields": {"note": "y" * 300_000}})
+        with self.assertRaisesRegex(Exception, "op_id"):
+            parse_operation({"op_id": "z" * 200, "record_id": "r1",
+                             "site_id": "s1", "seq": 1, "fields": {}})
+        note = "x" * (262_144 - len('{"note":""}'))
+        op = parse_operation({"op_id": "o" * 128, "record_id": "r1",
+                              "site_id": "s1", "seq": 1,
+                              "fields": {"note": note},
+                              "deps": {f"site-{i}": 1
+                                       for i in range(1024)}})
+        self.assertEqual(len(op.deps), 1024)
+
+    def test_plan_inputs_refused_by_name(self):
+        store = Store(":memory:")
+        for kwargs, needle in (
+                ({"peer_clock": {"s": 10 ** 30}, "budget_bytes": 100},
+                 "clock"),
+                ({"peer_clock": {}, "budget_bytes": -5}, "budget_bytes"),
+                ({"peer_clock": {}, "budget_bytes": "lots"},
+                 "budget_bytes"),
+                ({"peer_clock": {}, "budget_bytes": 100,
+                  "reedit_probs": {"r": "hot"}}, "reedit_probs"),
+                ({"peer_clock": {}, "budget_bytes": 100,
+                  "seen_op_ids": [f"x{i}" for i in range(10_001)]},
+                 "seen_op_ids")):
+            with self.assertRaisesRegex(ResourceLimitError, needle):
+                plan_sync(store, **kwargs)
+
+    def test_http_oversized_refused_zero_writes(self):
+        store = Store(":memory:")
+        admin = store.add_admin_token()
+        tok = store.add_site("clinic-a", "A")
+        httpd = serve(store, "127.0.0.1", 0)
+        port = httpd.server_address[1]
+        threading.Thread(target=httpd.serve_forever, daemon=True).start()
+        try:
+            def call(path, body, token):
+                req = urllib.request.Request(
+                    f"http://127.0.0.1:{port}{path}",
+                    data=json.dumps(body).encode(), method="POST",
+                    headers={"Authorization": f"Bearer {token}",
+                             "Content-Type": "application/json"})
+                try:
+                    with urllib.request.urlopen(req, timeout=5) as resp:
+                        return resp.status, json.loads(resp.read())
+                except urllib.error.HTTPError as e:
+                    return e.code, json.loads(e.read())
+            status, body = call("/sync/plan", {"clock": {}}, tok)
+            self.assertEqual(status, 400)
+            self.assertIn("budget_bytes", body["detail"])
+            status, body = call(
+                "/ops",
+                {"operations": [{"op_id": "o1", "record_id": "r1",
+                                 "site_id": "clinic-a", "seq": 1,
+                                 "fields": {"note": "y" * 300_000}}]},
+                tok)
+            self.assertEqual(status, 400)
+            self.assertIn("fields", body["detail"])
+            status, body = call("/sites",
+                                {"site_id": "big", "name": "n" * 201},
+                                admin)
+            self.assertEqual(status, 400)
+            self.assertIn("name", body["detail"])
+            metrics = store.metrics()
+            self.assertEqual(
+                (metrics["operations"], metrics["sync_sessions"],
+                 metrics["sites"]), (0, 0, 1))
+        finally:
+            httpd.shutdown()
+
+    def test_model_and_client_precheck(self):
+        with self.assertRaisesRegex(ResourceLimitError, "epochs"):
+            train_logistic([[1.0] * 11] * 20, [i % 2 for i in range(20)],
+                           epochs=20_000)
+        with self.assertRaisesRegex(ResourceLimitError, "X"):
+            train_logistic([], [])
+        with self.assertRaisesRegex(ResourceLimitError, "size"):
+            featurise(10 ** 400, 1, 1, 1, 1, False, False, 3, False)
+        client = JaryanClient("clinic-a", "http://127.0.0.1:1", "tok")
+        with self.assertRaisesRegex(ResourceLimitError, "fields"):
+            client.write("rec", {"note": "y" * 2_000_000})
+        self.assertEqual(client.clock.entries, {})  # no seq consumed
+        with self.assertRaisesRegex(ResourceLimitError, "budget_bytes"):
+            client.sync(-5)
 
 
 if __name__ == "__main__":
