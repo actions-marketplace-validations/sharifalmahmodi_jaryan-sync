@@ -16,7 +16,8 @@ from jaryan.delta import (DeltaBaseMismatch, DeltaCorrupt, apply_delta,
 from jaryan.hotness import auc, featurise, train_logistic
 from jaryan.model import Operation, materialise
 from jaryan.scheduler import PendingOp, exact_knapsack, jaryan_schedule
-from jaryan.server import plan_sync, serve
+from jaryan.server import (MalformedOperation, parse_operation, plan_sync,
+                           serve)
 from jaryan.store import OpConflictError, OpIdentityError, Store
 
 
@@ -554,6 +555,88 @@ class TestCausalStamp(unittest.TestCase):
         digests = {materialise(list(p) + conc)["rec-1"].digest()
                    for p in itertools.permutations(conc)}
         self.assertEqual(len(digests), 1)
+
+
+class TestOpEnvelope(unittest.TestCase):
+    """0.8.0: the wire op envelope is bounded; refusals name the field."""
+
+    @staticmethod
+    def _raw(**over):
+        raw = {"op_id": "op-1", "record_id": "rec-1",
+               "site_id": "clinic-a", "seq": 1, "fields": {"v": 1},
+               "deps": {"clinic-a": 1}, "priority": 5,
+               "created_at": 1700000000.0, "deleted": False}
+        raw.update(over)
+        return raw
+
+    def test_stamp_poison_and_priority_envelope_refused_by_name(self):
+        for over, field in [
+                ({"deps": {"clinic-b": 10 ** 12}}, "deps"),
+                ({"seq": 10 ** 12}, "seq"),
+                ({"deps": {"clinic-b": -500}}, "deps"),
+                ({"priority": 0}, "priority"),
+                ({"priority": 11}, "priority"),
+                ({"priority": 10 ** 9}, "priority"),
+                ({"priority": -5}, "priority")]:
+            with self.assertRaises(MalformedOperation) as ctx:
+                parse_operation(self._raw(**over))
+            self.assertIn(field, str(ctx.exception))
+
+    def test_non_finite_and_unknown_keys_refused_by_name(self):
+        for over, field in [
+                ({"created_at": float("nan")}, "created_at"),
+                ({"created_at": float("inf")}, "created_at"),
+                ({"fields": {"dose": {"mg": [1, float("nan")]}}},
+                 "fields"),
+                ({"fields": {"reading": float("-inf")}}, "fields")]:
+            with self.assertRaises(MalformedOperation) as ctx:
+                parse_operation(self._raw(**over))
+            self.assertIn(field, str(ctx.exception))
+        typo = self._raw()
+        del typo["priority"]
+        typo["priorty"] = 10  # must not silently default to 5
+        with self.assertRaises(MalformedOperation) as ctx:
+            parse_operation(typo)
+        self.assertIn("priorty", str(ctx.exception))
+
+    def test_boundary_values_accepted_identical(self):
+        raw = self._raw(priority=10, deps={"clinic-a": 1, "clinic-b": 0},
+                        created_at=0)
+        self.assertEqual(parse_operation(raw).to_dict(), raw)
+        self.assertEqual(parse_operation(self._raw(priority=1)).priority, 1)
+
+    def test_poison_push_http_400_zero_writes_controls_unchanged(self):
+        store = Store(":memory:")
+        store.add_admin_token()
+        token = store.add_site("clinic-a", "A")
+        httpd = serve(store, "127.0.0.1", 0)
+        port = httpd.server_address[1]
+        threading.Thread(target=httpd.serve_forever, daemon=True).start()
+        try:
+            def push(ops):
+                req = urllib.request.Request(
+                    f"http://127.0.0.1:{port}/ops", method="POST",
+                    data=json.dumps({"operations": ops}).encode(),
+                    headers={"Authorization": f"Bearer {token}",
+                             "Content-Type": "application/json"})
+                try:
+                    with urllib.request.urlopen(req, timeout=5) as r:
+                        return r.status, json.loads(r.read())
+                except urllib.error.HTTPError as e:
+                    return e.code, json.loads(e.read())
+            status, body = push([self._raw()])
+            self.assertEqual((status, body["accepted"]), (200, 1))
+            status, body = push([self._raw()])  # exact duplicate control
+            self.assertEqual((status, body["duplicates"]), (200, 1))
+            status, body = push([self._raw(
+                op_id="op-2", seq=2, deps={"clinic-b": 10 ** 12},
+                fields={"v": "poison"})])
+            self.assertEqual(status, 400)
+            self.assertEqual(body["error"], "MalformedOperation")
+            self.assertEqual(store.metrics()["operations"], 1)
+            self.assertEqual(store.get_record("rec-1")["values"], {"v": 1})
+        finally:
+            httpd.shutdown()
 
 
 if __name__ == "__main__":
