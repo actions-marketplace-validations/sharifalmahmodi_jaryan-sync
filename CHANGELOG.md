@@ -3,6 +3,79 @@
 All notable changes follow semantic versioning. Dates are release dates;
 no history is backdated.
 
+## [0.9.0] - 2026-12-30
+### Fixed
+- Resource envelope: small requests could allocate or compute far
+  beyond their input size (all measured live on unmodified 0.8.0).
+  `exact_knapsack` with 2 ops and budget=2,000,000 built a DP table
+  in 1.355s at ~191MB RSS; a 5,000-op dependency chain materialised
+  O(n^2) causal-closure sets in 5.935s (RSS to 588MB) and the same
+  chain reversed raised a bare RecursionError; duplicate scheduler
+  op_ids silently collapsed, priority=inf gave total_value=inf and
+  tau=0 a bare ZeroDivisionError. `apply_delta` with 200,000 copy
+  instructions allocated a 102MB result before its length check;
+  `encode_delta` rescanned a 512-byte weak+strong hash at every byte
+  offset (60KB differing payload: 6.502s) and block_size=0 raised a
+  bare ValueError. The HTTP hub trusted Content-Length unbounded (a
+  declared 100MB body blocked the handler with no response after
+  2.0s), stored 2MB field values, 1MB op_ids, 100,000-entry deps
+  and a 2MB site name verbatim, accepted a 20,000-op batch in one
+  request, and dropped the connection unnamed on missing, string or
+  10**30 budget_bytes, a 10**30 clock entry (SQLite OverflowError)
+  or a 5,000-site clock (SQLite expression-tree limit), while a
+  negative budget was silently accepted. list_records(-1) and
+  ops_since(limit=-1) returned every row; train_logistic ran 20
+  rows x 20,000 epochs in 1.056s with no bound and empty X raised a
+  bare IndexError; featurise(size=10**400) raised a bare
+  OverflowError; every push loaded its site's whole seq index.
+  Named MAX_* caps in the new jaryan.limits module (exported from
+  the package) are now refused by field name before allocation at
+  every door: SDK ResourceLimitError, HTTP 400 naming the field
+  with zero writes (ops/records/sessions/sites unchanged), CLI
+  exit 3, client pre-check (an oversized write consumes no seq).
+  Caps: request body 1MiB (refused from the declared
+  Content-Length, body never read; chunked encoding refused by
+  name), response 32MiB, batch 10,000 ops (client pushes in
+  bounded chunks), plan selection 16MiB, budget 2^31-1, ids 128
+  chars, site name 200 / kind 64, fields 256KiB serialised / 256
+  keys / 10,000 nodes / depth 100, deps and clock 1,024 entries,
+  seen_op_ids and reedit_probs 10,000, pending ops 20,000, deps
+  per op 1,024, closure entries 2,000,000, knapsack 1,000 items /
+  4,000,000 DP cells, delta payloads 1MiB / 100,000 instructions /
+  block_size 16..65,536, training 100,000 rows / 10,000 epochs /
+  2,000,000 row-epochs, list limits 10,000, gate 20,000 ops /
+  16MiB scenario files, loadtest 1,000 sites / 200,000 total ops.
+  Causal closures are computed iteratively with the same sets
+  (including cycle semantics); the delta scan indexes blocks by
+  16-byte prefix and compares in C (60KB differing payload 6.502s
+  -> 0.02s, identical instructions); plan deferred-set rebuild and
+  whole-site seq-index load removed. Boundaries accepted and
+  measured: 1,999-op chain selected in 0.56s, knapsack at exactly
+  4,000,000 cells in 1.27s, 1MiB delta round-trip, HTTP body of
+  exactly 1MiB accepted (200), 10,000-op batch in 0.82s, fields
+  serialising to exactly 256KiB, 128-char ids, 1,024-entry
+  deps/clock, epochs=10,000 within the work cap in 2.58s. Normal
+  controls (plan + schedule + delta + hotness weights + record
+  digests) byte-identical to 0.8.0, sha256 0d7604fe...fb6dd over
+  1,926 bytes. Pre-registered bars B1-B5
+  (docs/resource-envelope.json, scripts/resource_envelope_benchmark.py).
+  Declared breaking changes: over-cap requests are refused instead
+  of accepted (split batches; one sync plan selects at most 16MiB
+  and defers the remainder to the next session); duplicate
+  scheduler op_ids, unknown top-level request keys, chunked
+  request bodies, out-of-range priority/hour and oversized direct
+  Store.apply_ops batches are refused (the trusted local path is
+  now envelope-checked); a delta copy index beyond the base is a
+  named ResourceLimitError instead of a length mismatch.
+  Residuals: seq_index/list_sites reads remain proportional to
+  stored rows, combined in-cap maxima still cost seconds of CPU,
+  ThreadingHTTPServer threads are unbounded and there is no HTTP
+  rate limit; a client that keeps sending an oversized body after
+  the 400 may see a reset instead of the response. Headline
+  scheduler / delta / clock-coverage / identity / tombstone /
+  gate / causal-stamp / op-envelope metrics unchanged, not re-run.
+  49 tests.
+
 ## [0.8.0] - 2026-12-30
 ### Fixed
 - Op envelope: the HTTP wire door validated op structure (0.4.0) but

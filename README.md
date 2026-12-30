@@ -136,6 +136,47 @@ Delivered value is measured from the data itself: an edit still current
   benchmark output, labelled as such.
 
   ![Op-envelope benchmark output (PIL rendering of real output)](docs/screenshots/10-op-envelope.png)
+- Resource envelope (0.9.0): small requests could allocate or
+  compute far beyond their size — `exact_knapsack` with 2 ops and
+  `budget=2,000,000` built a DP table in 1.355s/~191MB, a 5,000-op
+  dependency chain materialised O(n^2) closure sets (5.935s, RSS to
+  588MB; reversed order a bare `RecursionError`), a delta of 200,000
+  copy instructions allocated 102MB before its length check,
+  `encode_delta` rescanned a 512-byte hash at every byte offset
+  (60KB differing payload: 6.502s), the hub read an unbounded
+  `Content-Length` body (a declared 100MB body blocked the handler
+  with no response), stored 2MB field values / 1MB op_ids /
+  100k-entry `deps` verbatim, accepted a 20,000-op batch, and
+  dropped the connection unnamed on missing/string/negative/10^30
+  `budget_bytes` or clock entries; `list_records(-1)` returned
+  every row and `train_logistic` ran 20,000 epochs unbounded (all
+  measured live on 0.8.0). Named `MAX_*` caps (`jaryan.limits`,
+  exported) are now refused **by field name before allocation** at
+  every door — SDK `ResourceLimitError`, HTTP 400 with zero writes,
+  CLI exit 3, client pre-check: body 1MiB, batch 10,000 ops, plan
+  selection 16MiB, ids 128 chars, fields 256KiB/256 keys/10,000
+  nodes, deps/clock 1,024 entries, seen/reedit 10,000, pending
+  20,000 ops, closure entries 2M, knapsack 4M DP cells, delta
+  payloads 1MiB, training 2M row-epochs, list limits 10,000.
+  Closures are iterative, the delta scan indexes block prefixes
+  (60KB differing payload: 6.502s -> 0.02s, identical instructions),
+  and a 1-op push no longer loads its site's whole seq index.
+  Boundaries accepted and measured (1,999-op chain 0.56s, 4M-cell
+  knapsack 1.27s, 1MiB delta round-trip, body of exactly 1MiB,
+  10,000-op batch 0.82s); normal controls byte-identical to 0.8.0
+  (sha256 `0d7604fe...fb6dd`). Declared breaking changes: over-cap
+  requests are refused instead of accepted (split batches/imports;
+  one plan selects at most 16MiB and defers the rest), duplicate
+  scheduler op_ids and unknown top-level request keys are refused,
+  direct `Store.apply_ops` is now envelope-checked too, and
+  `hour`/`priority` outside their documented ranges are refused.
+  Residuals: `seq_index`/`list_sites` reads stay proportional to
+  stored rows, combined in-cap maxima still cost seconds, and
+  there is no HTTP rate limit. Headline metrics above unchanged,
+  **not re-run** in 0.9.0; 49 tests. Screenshot below is a PIL
+  rendering of the real benchmark output, labelled as such.
+
+  ![Resource-envelope benchmark output (PIL rendering of real output)](docs/screenshots/11-resource-envelope.png)
 - Load: 50 sites × 1,000 queued ops, 64 KB session budgets —
   **4,696 ops/s** end-to-end on one laptop core, median sync 174 ms.
 
