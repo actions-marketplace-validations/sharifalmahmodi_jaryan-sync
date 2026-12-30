@@ -69,7 +69,12 @@ integrity digests, −91.6% with the 0.2.0 base/result SHA-256 binding);
   2.8% of edits cosmetic-only.
 - **Field-level LWW CRDT merge**: adapted with causal-depth stamps and a
   deterministic site tie-break; convergence property-tested under shuffle
-  + duplication.
+  + duplication. Depth is the vector-clock sum with the writer's own
+  entry counted once (0.7.0): the earlier `sum(deps) + seq` counted a
+  busy site's own history roughly twice, so a quiet site's
+  causally-later edit lost in 198/200 swept cases (measured on 0.6.0,
+  `docs/causal-stamp.json`); after the fix it wins 200/200 and the
+  stamp is invariant to the `deps` own-entry convention.
 - **Logistic regression** for hot-record prediction, implemented from
   scratch with class balancing; coefficients are inspectable and the model
   runs on any clinic laptop. AUC 0.715 vs 0.659/0.675 heuristics.

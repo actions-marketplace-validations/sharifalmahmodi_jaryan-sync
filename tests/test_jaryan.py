@@ -16,7 +16,8 @@ from jaryan.delta import (DeltaBaseMismatch, DeltaCorrupt, apply_delta,
 from jaryan.hotness import auc, featurise, train_logistic
 from jaryan.model import Operation, materialise
 from jaryan.scheduler import PendingOp, exact_knapsack, jaryan_schedule
-from jaryan.server import plan_sync, serve
+from jaryan.server import (MalformedOperation, parse_operation, plan_sync,
+                           serve)
 from jaryan.store import OpConflictError, OpIdentityError, Store
 
 
@@ -492,6 +493,150 @@ class TestCiGate(unittest.TestCase):
             self.assertEqual(main(["gate", "--baseline", str(b),
                                    "--candidate",
                                    str(Path(td) / "missing.json")]), 3)
+
+
+class TestCausalStamp(unittest.TestCase):
+    """0.7.0: causal depth counts the writer's own history once."""
+
+    def _client_op(self, op_id, site, seq, fields, seen=None,
+                   deleted=False):
+        # JaryanClient.write style: deps = full clock incl. own seq.
+        deps = dict(seen or {})
+        deps[site] = seq
+        return Operation(op_id=op_id, record_id="rec-1", site_id=site,
+                         seq=seq, fields=fields, deps=deps, priority=5,
+                         created_at=1700000000.0 + seq, deleted=deleted)
+
+    def test_busy_to_quiet_causal_edit_wins(self):
+        for s in (1, 2, 3, 50, 100, 200):
+            a = self._client_op("a", "clinic-a", s, {"v": "old"})
+            b = self._client_op("b", "clinic-b", 1, {"v": "new"},
+                                seen={"clinic-a": s})
+            for perm in itertools.permutations([a, b]):
+                self.assertEqual(
+                    materialise(list(perm))["rec-1"].values(),
+                    {"v": "new"})
+
+    def test_cross_site_delete_recreate_and_chain(self):
+        delete = self._client_op("a", "clinic-a", 100, {}, deleted=True)
+        recreate = self._client_op("b", "clinic-b", 1,
+                                   {"v": "recreated"},
+                                   seen={"clinic-a": 100})
+        st = materialise([delete, recreate])["rec-1"]
+        self.assertFalse(st.deleted)
+        self.assertEqual(st.values(), {"v": "recreated"})
+        chain = [self._client_op("a2", "clinic-a", 100, {"v": "a"}),
+                 self._client_op("b2", "clinic-b", 1, {"v": "b"},
+                                 seen={"clinic-a": 100}),
+                 self._client_op("c2", "clinic-c", 1, {"v": "c"},
+                                 seen={"clinic-a": 100, "clinic-b": 1})]
+        self.assertEqual(materialise(chain)["rec-1"].values(),
+                         {"v": "c"})
+
+    def test_deps_convention_invariant_and_concurrent_control(self):
+        from jaryan.model import RecordState
+        a_in = self._client_op("a", "clinic-a", 100, {"v": "old"})
+        b_in = self._client_op("b", "clinic-b", 1, {"v": "new"},
+                               seen={"clinic-a": 100})
+        a_ex = Operation("a", "rec-1", "clinic-a", 100, {"v": "old"},
+                         deps={"clinic-a": 99})
+        b_ex = Operation("b", "rec-1", "clinic-b", 1, {"v": "new"},
+                         deps={"clinic-a": 100, "clinic-b": 0})
+        self.assertEqual(RecordState._stamp(a_in),
+                         RecordState._stamp(a_ex))
+        self.assertEqual(RecordState._stamp(b_in),
+                         RecordState._stamp(b_ex))
+        self.assertEqual(materialise([a_ex, b_ex])["rec-1"].values(),
+                         {"v": "new"})
+        # Control: concurrent writes still converge identically in
+        # both orders, duplicates included.
+        conc = [self._client_op("a3", "clinic-a", 5, {"v": "a"}),
+                self._client_op("b3", "clinic-b", 3, {"v": "b"})]
+        digests = {materialise(list(p) + conc)["rec-1"].digest()
+                   for p in itertools.permutations(conc)}
+        self.assertEqual(len(digests), 1)
+
+
+class TestOpEnvelope(unittest.TestCase):
+    """0.8.0: the wire op envelope is bounded; refusals name the field."""
+
+    @staticmethod
+    def _raw(**over):
+        raw = {"op_id": "op-1", "record_id": "rec-1",
+               "site_id": "clinic-a", "seq": 1, "fields": {"v": 1},
+               "deps": {"clinic-a": 1}, "priority": 5,
+               "created_at": 1700000000.0, "deleted": False}
+        raw.update(over)
+        return raw
+
+    def test_stamp_poison_and_priority_envelope_refused_by_name(self):
+        for over, field in [
+                ({"deps": {"clinic-b": 10 ** 12}}, "deps"),
+                ({"seq": 10 ** 12}, "seq"),
+                ({"deps": {"clinic-b": -500}}, "deps"),
+                ({"priority": 0}, "priority"),
+                ({"priority": 11}, "priority"),
+                ({"priority": 10 ** 9}, "priority"),
+                ({"priority": -5}, "priority")]:
+            with self.assertRaises(MalformedOperation) as ctx:
+                parse_operation(self._raw(**over))
+            self.assertIn(field, str(ctx.exception))
+
+    def test_non_finite_and_unknown_keys_refused_by_name(self):
+        for over, field in [
+                ({"created_at": float("nan")}, "created_at"),
+                ({"created_at": float("inf")}, "created_at"),
+                ({"fields": {"dose": {"mg": [1, float("nan")]}}},
+                 "fields"),
+                ({"fields": {"reading": float("-inf")}}, "fields")]:
+            with self.assertRaises(MalformedOperation) as ctx:
+                parse_operation(self._raw(**over))
+            self.assertIn(field, str(ctx.exception))
+        typo = self._raw()
+        del typo["priority"]
+        typo["priorty"] = 10  # must not silently default to 5
+        with self.assertRaises(MalformedOperation) as ctx:
+            parse_operation(typo)
+        self.assertIn("priorty", str(ctx.exception))
+
+    def test_boundary_values_accepted_identical(self):
+        raw = self._raw(priority=10, deps={"clinic-a": 1, "clinic-b": 0},
+                        created_at=0)
+        self.assertEqual(parse_operation(raw).to_dict(), raw)
+        self.assertEqual(parse_operation(self._raw(priority=1)).priority, 1)
+
+    def test_poison_push_http_400_zero_writes_controls_unchanged(self):
+        store = Store(":memory:")
+        store.add_admin_token()
+        token = store.add_site("clinic-a", "A")
+        httpd = serve(store, "127.0.0.1", 0)
+        port = httpd.server_address[1]
+        threading.Thread(target=httpd.serve_forever, daemon=True).start()
+        try:
+            def push(ops):
+                req = urllib.request.Request(
+                    f"http://127.0.0.1:{port}/ops", method="POST",
+                    data=json.dumps({"operations": ops}).encode(),
+                    headers={"Authorization": f"Bearer {token}",
+                             "Content-Type": "application/json"})
+                try:
+                    with urllib.request.urlopen(req, timeout=5) as r:
+                        return r.status, json.loads(r.read())
+                except urllib.error.HTTPError as e:
+                    return e.code, json.loads(e.read())
+            status, body = push([self._raw()])
+            self.assertEqual((status, body["accepted"]), (200, 1))
+            status, body = push([self._raw()])  # exact duplicate control
+            self.assertEqual((status, body["duplicates"]), (200, 1))
+            status, body = push([self._raw(
+                op_id="op-2", seq=2, deps={"clinic-b": 10 ** 12},
+                fields={"v": "poison"})])
+            self.assertEqual(status, 400)
+            self.assertEqual(body["error"], "MalformedOperation")
+            self.assertEqual(store.metrics()["operations"], 1)
+            self.assertEqual(store.get_record("rec-1")["values"], {"v": 1})
+        finally:
+            httpd.shutdown()
 
 
 if __name__ == "__main__":

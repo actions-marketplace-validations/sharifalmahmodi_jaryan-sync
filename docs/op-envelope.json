@@ -1,0 +1,91 @@
+{
+  "legacy_0_7_0_measured_live": {
+    "b1_all_accepted": true,
+    "b1_poison_winner_if_in_log": "poison",
+    "b2_priority_0_11_1e9_neg5_all_accepted": true,
+    "b3_non_finite_all_accepted": true,
+    "b3_nan_payload_strict_json_parse": "rejected",
+    "b4_priorty_typo_accepted_effective_priority": 5,
+    "b5_http_poison_status": 200,
+    "b5_ops_before_after_poison": [
+      1,
+      2
+    ],
+    "b5_record_values_after_poison": {
+      "v": "poison"
+    },
+    "summary": "deps/seq 10**12, negative deps, priority 0/11/10**9/-5, created_at NaN/inf and nested NaN/inf fields all accepted; typo'd priorty=10 silently became priority 5; poison op pushed over HTTP 200 and overwrote the record; NaN payload rejected by strict JSON parsers"
+  },
+  "current": {
+    "b1": {
+      "deps_other_1e12": "refused: operations[0].deps['clinic-b'] must be an integer in [0, 2147483647], got 1000000000000",
+      "seq_1e12": "refused: operations[0].seq must be an integer in [1, 2147483647], got 1000000000000",
+      "deps_negative": "refused: operations[0].deps['clinic-b'] must be an integer in [0, 2147483647], got -500"
+    },
+    "b1_poison_winner_if_in_log": "poison",
+    "b2": {
+      "priority_0": "refused: operations[0].priority must be an integer in [1, 10], got 0",
+      "priority_11": "refused: operations[0].priority must be an integer in [1, 10], got 11",
+      "priority_1000000000": "refused: operations[0].priority must be an integer in [1, 10], got 1000000000",
+      "priority_-5": "refused: operations[0].priority must be an integer in [1, 10], got -5",
+      "priority_1": "accepted",
+      "priority_10": "accepted"
+    },
+    "b3": {
+      "created_at_nan": "refused: operations[0].created_at must be a finite number >= 0, got nan",
+      "created_at_inf": "refused: operations[0].created_at must be a finite number >= 0, got inf",
+      "created_at_neg_inf": "refused: operations[0].created_at must be a finite number >= 0, got -inf",
+      "fields_nested_nan": "refused: operations[0].fields must contain only finite numbers, got nan",
+      "fields_nested_inf": "refused: operations[0].fields must contain only finite numbers, got inf"
+    },
+    "b3_nan_payload_strict_json_parse": "rejected",
+    "b4": {
+      "priorty_typo": "refused: operations[0] unknown field(s): priorty"
+    },
+    "b5_roundtrip_identical": true,
+    "b5_boundaries": {
+      "priority_1": "accepted",
+      "priority_10": "accepted",
+      "deps_zero": "accepted",
+      "seq_1": "accepted",
+      "created_at_0": "accepted"
+    },
+    "b5_http_valid": [
+      200,
+      {
+        "accepted": 1,
+        "duplicates": 0
+      }
+    ],
+    "b5_http_duplicate": [
+      200,
+      {
+        "accepted": 0,
+        "duplicates": 1
+      }
+    ],
+    "b5_http_poison": [
+      400,
+      {
+        "error": "MalformedOperation",
+        "detail": "operations[0].deps['clinic-b'] must be an integer in [0, 2147483647], got 1000000000000"
+      }
+    ],
+    "b5_ops_before_after_poison": [
+      1,
+      1
+    ],
+    "b5_record_values": {
+      "v": 1
+    }
+  },
+  "bars": {
+    "B1_stamp_poison_refused": true,
+    "B2_priority_envelope": true,
+    "B3_non_finite_refused": true,
+    "B4_unknown_keys_refused": true,
+    "B5_controls_unchanged": true
+  },
+  "all_bars_hold": true,
+  "residual": "envelope bounds are sanity limits at the HTTP wire door, not proof of causal honesty: an authenticated site can still claim large in-bounds deps/seq and stamp depth still trusts the claimed deps vector; direct in-process Store/Operation construction remains the trusted local path and is not envelope-checked; clients sending extra op keys or out-of-envelope values are now refused by name (declared breaking change)"
+}

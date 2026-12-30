@@ -95,6 +95,47 @@ Delivered value is measured from the data itself: an edit still current
   `scripts/ci_gate_benchmark.py`, fixtures in `examples/ci-gate/`).
 
   ![CI gate failing a fairness-removal regression](docs/screenshots/08-ci-gate.png)
+- Causal stamp (0.7.0): LWW depth was `sum(deps) + seq`, counting a
+  busy site's own history roughly twice — a quiet clinic that had
+  seen a busy hospital's seq-100 write and edited the same record
+  causally afterwards still lost, in **198/200** swept cases
+  (measured live on 0.6.0); a cross-site recreate after a busy
+  site's delete stayed deleted until the quiet site reached seq 50.
+  Depth is now the vector-clock sum with the writer's own entry
+  counted once, invariant to whether `deps` carries the own entry
+  as `seq` or `seq - 1`: causal edit wins **200/200**, recreate
+  resurrects at seq 1, same-site/latest-delete/concurrent controls
+  unchanged (`docs/causal-stamp.json`,
+  `scripts/causal_stamp_benchmark.py`). Declared breaking change:
+  existing ops' stamp depths drop (client-style by their `seq`), so
+  re-materialising a pre-0.7.0 log can flip winners the double count
+  had decided; concurrent writes still resolve by depth then site
+  tie-break, and depth still trusts an authenticated site's claimed
+  `deps`. Headline metrics above unchanged, **not re-run** in 0.7.0;
+  38 tests. Screenshot below is a PIL rendering of the real
+  benchmark output, labelled as such.
+
+  ![Causal-stamp benchmark output (PIL rendering of real output)](docs/screenshots/09-causal-stamp.png)
+- Op envelope (0.8.0): the wire door checked op structure but not its
+  numeric envelope — an op claiming `deps` at seq 10^12 was accepted
+  and froze its record against a legitimate seq-5000 edit, `priority`
+  accepted 10^9 despite the documented 1..10, NaN nested in `fields`
+  was stored as a bare `NaN` token strict JSON parsers reject, and a
+  typo'd `"priorty": 10` silently became priority 5 (all measured
+  live on 0.7.0, poison op included over HTTP). Out-of-envelope ops
+  are now refused by name (`MalformedOperation`, HTTP 400, zero
+  writes): unknown keys, seq/deps beyond 2^31-1, priority outside
+  1..10, non-finite `created_at` or `fields` values. Client-style
+  ops round-trip byte-identical; duplicates still count as
+  duplicates (`docs/op-envelope.json`,
+  `scripts/op_envelope_benchmark.py`). Declared breaking change:
+  extra op keys are refused, not dropped. Bounds are sanity limits,
+  not proof of causal honesty — in-bounds claimed `deps` are still
+  trusted. Headline metrics above unchanged, **not re-run** in
+  0.8.0; 42 tests. Screenshot below is a PIL rendering of the real
+  benchmark output, labelled as such.
+
+  ![Op-envelope benchmark output (PIL rendering of real output)](docs/screenshots/10-op-envelope.png)
 - Load: 50 sites × 1,000 queued ops, 64 KB session budgets —
   **4,696 ops/s** end-to-end on one laptop core, median sync 174 ms.
 

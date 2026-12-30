@@ -11,9 +11,10 @@ POST /sites                   register a site (admin) -> {site_id, token};
 POST /ops                     push operations (site token; ops must claim
                               the authenticated site_id -> 403
                               OpIdentityError, conflicts -> 409
-                              OpConflictError, malformed -> 400
-                              MalformedOperation; admin exempt from
-                              identity binding, not from conflicts)
+                              OpConflictError, malformed/out-of-envelope
+                              -> 400 MalformedOperation; admin exempt
+                              from identity binding, not from conflicts
+                              or the op envelope)
 POST /sync/plan               given peer clock + byte budget, return the
                               JARYAN-selected operations that fit the budget
                               and what was deferred and why
@@ -27,6 +28,7 @@ from __future__ import annotations
 
 import html
 import json
+import math
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Optional
@@ -47,14 +49,72 @@ class MalformedOperation(ValueError):
 
 
 _REQUIRED_OP_FIELDS = ("op_id", "record_id", "site_id", "seq", "fields")
+_OP_FIELDS = frozenset(Operation.__dataclass_fields__)
+
+# Op-envelope bounds (0.8.0). A site's seq is its own op counter: even
+# 10,000 writes a day for a century stays far below 2**31 - 1, so the
+# bound refuses only absurd claims, never a real clinic's history.
+MAX_SEQ = 2 ** 31 - 1
+_MAX_FIELDS_DEPTH = 100
+
+
+def _check_fields_envelope(value, where: str) -> None:
+    """Refuse non-finite / non-JSON values nested in fields (0.8.0).
+
+    Iterative walk (no recursion limit to trip): every leaf must be a
+    JSON scalar with finite floats, dict keys strings, nesting capped.
+    Before 0.8.0 a NaN nested in fields was accepted and stored, and
+    the canonical payload then held a bare NaN token that strict JSON
+    parsers reject (measured live on 0.7.0, docs/op-envelope.json).
+    """
+    stack = [(value, 0)]
+    while stack:
+        node, depth = stack.pop()
+        if depth > _MAX_FIELDS_DEPTH:
+            raise MalformedOperation(
+                f"{where} nested deeper than {_MAX_FIELDS_DEPTH} levels")
+        if isinstance(node, dict):
+            for key, item in node.items():
+                if not isinstance(key, str):
+                    raise MalformedOperation(
+                        f"{where} keys must be strings, got {key!r}")
+                stack.append((item, depth + 1))
+        elif isinstance(node, (list, tuple)):
+            stack.extend((item, depth + 1) for item in node)
+        elif isinstance(node, float):
+            if not math.isfinite(node):
+                raise MalformedOperation(
+                    f"{where} must contain only finite numbers, "
+                    f"got {node!r}")
+        elif node is None or isinstance(node, (str, int, bool)):
+            pass
+        else:
+            raise MalformedOperation(
+                f"{where} contains a non-JSON value of type "
+                f"{type(node).__name__}")
 
 
 def parse_operation(raw, index: int = 0) -> Operation:
-    """Validate one wire op dict, naming any malformation (0.4.0)."""
+    """Validate one wire op dict, naming any malformation.
+
+    0.4.0 named structural malformation; 0.8.0 adds the op envelope:
+    known keys only (a typo'd "priorty" no longer silently defaults),
+    seq/deps within [0, MAX_SEQ] (a claimed deps entry of 10**12
+    previously froze a record against every legitimate later edit),
+    priority within the documented 1..10, created_at finite and
+    non-negative, and fields free of non-finite numbers. Bounds are
+    sanity limits at the wire door, not proof of causal honesty: an
+    authenticated site can still claim large in-bounds deps, and
+    direct in-process construction remains the trusted local path.
+    """
     where = f"operations[{index}]"
     if not isinstance(raw, dict):
         raise MalformedOperation(
             f"{where} must be an object, got {type(raw).__name__}")
+    unknown = sorted(set(raw) - _OP_FIELDS)
+    if unknown:
+        raise MalformedOperation(
+            f"{where} unknown field(s): {', '.join(unknown)}")
     missing = [f for f in _REQUIRED_OP_FIELDS if f not in raw]
     if missing:
         raise MalformedOperation(
@@ -63,23 +123,41 @@ def parse_operation(raw, index: int = 0) -> Operation:
         if not isinstance(raw[f], str) or not raw[f]:
             raise MalformedOperation(f"{where}.{f} must be a non-empty string")
     if isinstance(raw["seq"], bool) or not isinstance(raw["seq"], int) \
-            or raw["seq"] < 1:
+            or not 1 <= raw["seq"] <= MAX_SEQ:
         raise MalformedOperation(
-            f"{where}.seq must be an integer >= 1, got {raw['seq']!r}")
+            f"{where}.seq must be an integer in [1, {MAX_SEQ}], "
+            f"got {raw['seq']!r}")
     if not isinstance(raw["fields"], dict):
         raise MalformedOperation(f"{where}.fields must be an object")
-    if "deps" in raw and (not isinstance(raw["deps"], dict) or any(
-            isinstance(v, bool) or not isinstance(v, int)
-            for v in raw["deps"].values())):
-        raise MalformedOperation(
-            f"{where}.deps must be an object of site_id -> integer seq")
+    _check_fields_envelope(raw["fields"], f"{where}.fields")
+    if "deps" in raw:
+        if not isinstance(raw["deps"], dict):
+            raise MalformedOperation(
+                f"{where}.deps must be an object of site_id -> integer seq")
+        for site, seen_seq in raw["deps"].items():
+            if not isinstance(site, str) or not site:
+                raise MalformedOperation(
+                    f"{where}.deps keys must be non-empty site_id strings")
+            if isinstance(seen_seq, bool) \
+                    or not isinstance(seen_seq, int) \
+                    or not 0 <= seen_seq <= MAX_SEQ:
+                raise MalformedOperation(
+                    f"{where}.deps[{site!r}] must be an integer in "
+                    f"[0, {MAX_SEQ}], got {seen_seq!r}")
     if "priority" in raw and (isinstance(raw["priority"], bool)
-                              or not isinstance(raw["priority"], int)):
-        raise MalformedOperation(f"{where}.priority must be an integer")
+                              or not isinstance(raw["priority"], int)
+                              or not 1 <= raw["priority"] <= 10):
+        raise MalformedOperation(
+            f"{where}.priority must be an integer in [1, 10], "
+            f"got {raw['priority']!r}")
     if "created_at" in raw and (isinstance(raw["created_at"], bool)
                                 or not isinstance(raw["created_at"],
-                                                  (int, float))):
-        raise MalformedOperation(f"{where}.created_at must be a number")
+                                                  (int, float))
+                                or not math.isfinite(raw["created_at"])
+                                or raw["created_at"] < 0):
+        raise MalformedOperation(
+            f"{where}.created_at must be a finite number >= 0, "
+            f"got {raw['created_at']!r}")
     if "deleted" in raw and not isinstance(raw["deleted"], bool):
         raise MalformedOperation(f"{where}.deleted must be a boolean")
     return Operation.from_dict(raw)
@@ -263,7 +341,7 @@ def make_handler(store: Store):
             """Parsed JSON object body, or None after sending a named 400."""
             try:
                 b = self._body()
-            except (ValueError, UnicodeDecodeError) as e:
+            except (ValueError, UnicodeDecodeError, RecursionError) as e:
                 self._send(400, {"error": "MalformedRequest",
                                  "detail": f"request body is not valid JSON: {e}"})
                 return None

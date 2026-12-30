@@ -3,6 +3,67 @@
 All notable changes follow semantic versioning. Dates are release dates;
 no history is backdated.
 
+## [0.8.0] - 2026-12-30
+### Fixed
+- Op envelope: the HTTP wire door validated op structure (0.4.0) but
+  not its numeric envelope, so an op claiming `deps` of another site
+  at seq 10^12 was accepted and its causal depth froze the record
+  against a legitimate seq-5000 edit that had seen it; own seq 10^12
+  and negative `deps` were accepted; `priority` accepted any integer
+  (10^9 dominates the scheduler's value model, despite the documented
+  1..10); `created_at` NaN/inf and NaN/inf nested in `fields` were
+  accepted and stored, leaving bare NaN/Infinity tokens in the
+  canonical payload that strict JSON parsers reject; and unknown op
+  keys were silently dropped, so a typo'd `"priorty": 10` became the
+  default priority 5 (all measured live on unmodified 0.7.0,
+  including a poison op pushed over HTTP 200 overwriting the record).
+  `parse_operation` now refuses by name (`MalformedOperation`, HTTP
+  400, zero writes): unknown keys, seq outside [1, 2^31-1], deps
+  entries outside [0, 2^31-1], priority outside [1, 10], non-finite
+  or negative `created_at`, and non-finite/non-JSON values nested in
+  `fields`. Client-style ops round-trip byte-identical, boundary
+  values (priority 1/10, deps 0, seq 1, created_at 0) accepted, exact
+  duplicates still count as duplicates. Pre-registered bars B1-B5
+  (`docs/op-envelope.json`, `scripts/op_envelope_benchmark.py`).
+  Declared breaking change: clients sending extra op keys or
+  out-of-envelope values are now refused instead of silently
+  accepted/downgraded. Residuals: bounds are sanity limits, not proof
+  of causal honesty — an authenticated site can still claim large
+  in-bounds deps/seq and stamp depth still trusts the claimed `deps`
+  vector; direct in-process `Store`/`Operation` construction remains
+  the trusted local path, not envelope-checked. Headline scheduler /
+  delta / clock-coverage / identity / tombstone / gate / causal-stamp
+  metrics unchanged, not re-run. 42 tests.
+
+## [0.7.0] - 2026-12-29
+### Fixed
+- Causal stamp: LWW depth was `sum(deps.values()) + seq`, counting a
+  busy site's own history roughly twice (seq 100 with client-style
+  deps `{self: 100}` scored depth 200) while a quiet site that had
+  seen all 100 writes and added one of its own scored 102 — so the
+  causally-later edit lost in 198/200 swept busy->quiet cases, a
+  cross-site recreate after a busy site's delete stayed deleted
+  until the quiet site reached seq 50, and a three-site causal
+  chain ended with the first writer's value (all measured live on
+  unmodified 0.6.0). Depth is now the vector-clock sum with the
+  writer's own entry counted once
+  (`sum(deps[other]) + max(seq, deps[own])`), which also makes the
+  stamp invariant to whether `deps` carries the own entry as `seq`
+  (client style) or `seq - 1`. Causal edit now wins 200/200,
+  recreate resurrects at seq 1, chain ends with the last writer;
+  same-site delete/recreate, latest-delete and concurrent-order
+  controls unchanged. Pre-registered bars B1-B5
+  (`docs/causal-stamp.json`, `scripts/causal_stamp_benchmark.py`).
+  Declared breaking change: stamp depths of existing ops change
+  (client-style ops drop by their `seq`), so re-materialising a
+  pre-0.7.0 log can flip winners that the double count had decided
+  and record digests change accordingly; concurrent writes still
+  resolve by causal depth then site tie-break (a busy site wins
+  concurrent edits, by design), and depth still trusts the claimed
+  `deps` vector of an authenticated site. Headline scheduler /
+  delta / clock-coverage / identity / tombstone / gate metrics
+  unchanged, not re-run. 38 tests.
+
 ## [0.6.0] - 2026-12-27
 ### Added
 - CI sync-schedule gate: `jaryan gate --baseline --candidate` schedules
